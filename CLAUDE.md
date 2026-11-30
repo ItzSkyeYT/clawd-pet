@@ -23,6 +23,12 @@ ctypes libX11 (`X11`), which also gives the work area without xprop. Rows are al
 Plasma's config on KDE, `gsettings monitor`/`xfconf-query -m` on GNOME, Cinnamon, MATE,
 Budgie and XFCE.
 
+**Windows** (`desktop_kind()` is `"windows"`): ctypes code lives in `win_desktop.py` (the window
+list, desktop icons from the shell's `IFolderView`, wallpaper state, shortcuts); rows are
+converted to Qt's scaled pixels. The hook talks over a named pipe with overlapped, time-limited
+I/O. `build.ps1` makes `dist\Clawd\Clawd.exe`; `install.ps1` installs it. Login start is a
+Startup-folder shortcut, and Restart launches a new process.
+
 - **Start at login**: tick "Start at login" in his menu (writes
   `~/.config/autostart/clawd-pet.desktop`, and a "Clawd" entry in the app launcher)
 - **Restart**: "Restart Clawd" in his menu, or `{"cmd": "restart"}` on the socket; he
