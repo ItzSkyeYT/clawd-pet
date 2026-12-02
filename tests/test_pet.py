@@ -21,7 +21,10 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-os.environ["QT_QPA_PLATFORM"] = "offscreen:configfile=" + os.path.join(ROOT, "tests", "screens.json")
+SCREENS = os.path.join(ROOT, "tests", "screens.json")
+if os.name == "nt":                              # Qt splits the platform spec on ':', so no "D:\..."
+    SCREENS = os.path.relpath(SCREENS).replace("\\", "/")
+os.environ["QT_QPA_PLATFORM"] = "offscreen:configfile=" + SCREENS
 os.environ["CLAWD_NO_DESKTOP_ICONS"] = "1"      # never read the real desktop's icons in tests
 sys.path.insert(0, ROOT)
 

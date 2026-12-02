@@ -383,9 +383,42 @@ def runtime_dir():
     return os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
 
 
+WINDOWS_PIPE = r"\\.\pipe\clawd-pet"
+
+
 def socket_path():
-    """Where the pet listens for clawd_hook.py. Keep in sync with the hook."""
-    return os.environ.get("CLAWD_PET_SOCKET") or os.path.join(runtime_dir(), "clawd-pet.sock")
+    """Where the pet listens for clawd_hook.py. Keep in sync with the hook.
+    On Windows a named pipe: QLocalServer listens on one, and Python there
+    has no Unix sockets."""
+    if os.environ.get("CLAWD_PET_SOCKET"):
+        return os.environ["CLAWD_PET_SOCKET"]
+    if sys.platform == "win32":
+        return WINDOWS_PIPE
+    return os.path.join(runtime_dir(), "clawd-pet.sock")
+
+
+def send_to_running(data, path=None):
+    """Connect to a running Clawd and send `data` (maybe nothing). True if
+    one is listening. A Unix socket, or on Windows a named pipe."""
+    path = path or socket_path()
+    if sys.platform == "win32" and path.startswith("\\\\.\\pipe\\"):
+        try:
+            with open(path, "wb", buffering=0) as f:
+                if data:
+                    f.write(data)
+            return True
+        except OSError as e:
+            return getattr(e, "winerror", None) == 231      # every instance busy: he's there
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(1)
+        s.connect(path)
+        if data:
+            s.sendall(data)
+        s.close()
+        return True
+    except (OSError, AttributeError):
+        return False
 
 
 # ── Sprites ─────────────────────────────────────────────────────────
@@ -1269,15 +1302,7 @@ def fresh_start(env=None):
 def show_running(path=None):
     """Bring the Clawd that's already running into view (on a desktop without
     a tray, starting him again is how you get him back). False if none is."""
-    try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(1)
-        s.connect(path or socket_path())
-        s.sendall(b'{"cmd": "show"}\n')
-        s.close()
-        return True
-    except (OSError, AttributeError):
-        return False
+    return send_to_running(b'{"cmd": "show"}\n', path)
 
 
 def xwayland_missing(env=None, forced=None):
@@ -1289,14 +1314,7 @@ def xwayland_missing(env=None, forced=None):
 
 def already_running(path=None):
     """Is another Clawd listening on the socket? (A stale socket file doesn't count.)"""
-    try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(1)
-        s.connect(path or socket_path())
-        s.close()
-        return True
-    except (OSError, AttributeError):
-        return False
+    return send_to_running(b"", path)
 
 
 def _exec_arg(arg):

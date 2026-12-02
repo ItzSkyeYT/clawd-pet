@@ -45,7 +45,14 @@ EVENTS = {
 }
 
 
-def command(hook=HOOK):
+def command(hook=HOOK, platform=None):
+    if (platform or sys.platform) == "win32":
+        # "python3" may be the Microsoft Store stub there: name this Python
+        # (the real one, not a venv's launcher), in double quotes and forward
+        # slashes so Git Bash and cmd both take it.
+        py = getattr(sys, "_base_executable", None) or sys.executable
+        q = lambda p: '"' + p.replace("\\", "/") + '"'
+        return q(py) + " -S " + q(hook)
     return "python3 -S " + shlex.quote(hook)
 
 
