@@ -1977,6 +1977,38 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(os.path.exists(entry))
         self.assertTrue(os.path.exists(launcher))           # still startable by hand
 
+    def test_windows_runs_him_without_a_console(self):
+        tmp = self.tmp
+        for name in ("python.exe", "pythonw.exe"):
+            open(os.path.join(tmp, name), "w").close()
+        self.assertEqual(cp.windowless_python(os.path.join(tmp, "python.exe")), os.path.join(tmp, "pythonw.exe"))
+        self.assertEqual(cp.windowless_python(os.path.join(tmp, "pythonw.exe")), os.path.join(tmp, "pythonw.exe"))
+        os.remove(os.path.join(tmp, "pythonw.exe"))
+        self.assertEqual(cp.windowless_python(os.path.join(tmp, "python.exe")), os.path.join(tmp, "python.exe"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows shortcuts")
+    def test_start_at_login_on_windows_is_a_startup_shortcut(self):
+        entry = os.path.join(self.tmp, "Startup", "Clawd.lnk")
+        launcher = os.path.join(self.tmp, "Programs", "Clawd.lnk")
+        self.assertFalse(cp.autostart_enabled(entry))
+        cp.set_autostart(True, entry, launcher, icon_dir=self.tmp)
+        self.assertTrue(cp.autostart_enabled(entry))
+        self.assertTrue(os.path.exists(launcher))           # also in the Start menu
+        script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); "
+                  "$s.TargetPath; $s.Arguments; $s.WorkingDirectory; $s.IconLocation")
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                             env={**os.environ, "LNK": entry}, capture_output=True, text=True,
+                             timeout=30).stdout.splitlines()
+        target, args, folder, icon = out[:4]
+        self.assertEqual(os.path.normcase(target), os.path.normcase(cp.windowless_python(sys.executable)))
+        self.assertIn(os.path.join(ROOT, "claude_pet.py"), args)
+        self.assertEqual(os.path.normcase(folder), os.path.normcase(ROOT))
+        self.assertTrue(icon.startswith(os.path.join(self.tmp, "clawd.ico")))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "clawd.ico")))
+        cp.set_autostart(False, entry, launcher, icon_dir=self.tmp)
+        self.assertFalse(cp.autostart_enabled(entry))
+        self.assertTrue(os.path.exists(launcher))           # still startable by hand
+
     def test_a_second_clawd_notices_the_first(self):
         sock = os.path.join(self.tmp, "pet.sock")
         self.assertFalse(cp.already_running(sock))

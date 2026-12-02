@@ -31,7 +31,9 @@ Qt splits `QT_QPA_PLATFORM` on `:`, so the tests and media tools pass the screen
 a relative path there, and point the offscreen fonts at `C:\Windows\Fonts`.
 
 - **Start at login**: tick "Start at login" in his menu (writes
-  `~/.config/autostart/clawd-pet.desktop`, and a "Clawd" entry in the app launcher)
+  `~/.config/autostart/clawd-pet.desktop`, and a "Clawd" entry in the app launcher; on
+  Windows, `Clawd.lnk` shortcuts in the Startup folder and the Start menu, running
+  `pythonw.exe` so no console opens, written through PowerShell's `WScript.Shell`)
 - **Restart**: "Restart Clawd" in his menu, or `{"cmd": "restart"}` on the socket; he
   re-execs himself in place (same process), so it also picks up code changes
 - Only one Clawd runs at a time: a second copy sees the socket in use and exits

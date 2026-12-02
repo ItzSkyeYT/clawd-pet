@@ -81,10 +81,10 @@ For the Claude Code hooks, run `.\.venv\Scripts\python tools\install_hooks.py` (
 the button in his Settings). On Windows they're written with the full path to Python,
 so the Microsoft Store's `python3` stub never gets in the way.
 
-To start him from the desktop, make a shortcut to `.venv\Scripts\pythonw.exe` with
-`claude_pet.py` as its argument and the clone as its working folder. A copy in
-`shell:startup` starts him at login. (**Start at login** in his menu writes a Linux
-autostart entry, so it does nothing on Windows yet.)
+Tick **Start at login** in his right-click menu (or in Settings): it puts a `Clawd`
+shortcut in your Startup folder, which starts him without a console window each time
+you sign in, and one in the Start menu, which stays when you untick it so you can
+still start him by hand.
 
 On Windows he walks the taskbar, roams between monitors, grabs and follows the pointer,
 and follows Claude Code. He can't see other apps' windows yet, so no climbing them.

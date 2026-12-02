@@ -1271,9 +1271,16 @@ def open_claude_code(kind="continue"):
 # ── Starting, restarting, starting at login ─────────────────────────
 
 SCRIPT = os.path.join(HERE, "claude_pet.py")
-AUTOSTART = os.path.expanduser("~/.config/autostart/clawd-pet.desktop")
-LAUNCHER = os.path.expanduser("~/.local/share/applications/clawd-pet.desktop")
-DATA_DIR = os.path.expanduser("~/.local/share/clawd-pet")
+if sys.platform == "win32":        # shortcuts: in Startup to start at login, and in the Start menu
+    _PROGRAMS = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
+                             "Microsoft", "Windows", "Start Menu", "Programs")
+    AUTOSTART = os.path.join(_PROGRAMS, "Startup", "Clawd.lnk")
+    LAUNCHER = os.path.join(_PROGRAMS, "Clawd.lnk")
+    DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "clawd-pet")
+else:
+    AUTOSTART = os.path.expanduser("~/.config/autostart/clawd-pet.desktop")
+    LAUNCHER = os.path.expanduser("~/.local/share/applications/clawd-pet.desktop")
+    DATA_DIR = os.path.expanduser("~/.local/share/clawd-pet")
 
 
 def restart_command():
@@ -1348,7 +1355,47 @@ def write_icon(folder):
     p.drawImage(QRect((256 - w) // 2, (256 - h) // 2, w, h), idle)
     p.end()
     img.save(path)
+    img.save(os.path.join(folder, "clawd.ico"))          # Windows shortcuts want an .ico
     return path
+
+
+def windowless_python(exe=None):
+    """On Windows, pythonw.exe beside `exe` (no console window), if there is one."""
+    exe = exe or sys.executable
+    folder, name = os.path.split(exe)
+    if name.lower() == "python.exe" and os.path.exists(os.path.join(folder, "pythonw.exe")):
+        return os.path.join(folder, "pythonw.exe")
+    return exe
+
+
+def write_shortcut(path, icon):
+    """A Windows shortcut that starts him (windowless, from his folder), made
+    through the shell's own COM object. The values go in by environment, so
+    no path needs quoting for PowerShell. True if it was made."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    env = {**os.environ, "CLAWD_LNK": path, "CLAWD_TARGET": windowless_python(),
+           "CLAWD_ARGS": '"' + SCRIPT + '"', "CLAWD_DIR": HERE, "CLAWD_ICON": icon + ",0"}
+    script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CLAWD_LNK); "
+              "$s.TargetPath = $env:CLAWD_TARGET; $s.Arguments = $env:CLAWD_ARGS; "
+              "$s.WorkingDirectory = $env:CLAWD_DIR; $s.IconLocation = $env:CLAWD_ICON; "
+              "$s.Description = 'Clawd, the Claude Code mascot, living on your desktop'; $s.Save()")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env,
+                       timeout=30, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return os.path.exists(path)
+
+
+def write_entry(path, icon_dir, autostart=False):
+    """One way to start him: a Windows shortcut (.lnk) or a desktop entry."""
+    icon = write_icon(icon_dir)
+    if path.lower().endswith(".lnk"):
+        return write_shortcut(path, os.path.join(icon_dir, "clawd.ico"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(desktop_entry(icon, autostart=autostart))
+    return True
 
 
 def hook_installer():
@@ -1384,16 +1431,13 @@ def run_hook_installer(remove=False):
 
 def install_entries(autostart=False, launcher=LAUNCHER, entry=AUTOSTART, icon_dir=DATA_DIR):
     """For install.sh: Clawd in the app launcher, and at login if asked."""
-    icon = write_icon(icon_dir)
     for path, auto in [(launcher, False)] + ([(entry, True)] if autostart else []):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(desktop_entry(icon, autostart=auto))
+        write_entry(path, icon_dir, autostart=auto)
 
 
 def uninstall_entries(launcher=LAUNCHER, entry=AUTOSTART, icon_dir=DATA_DIR):
     """For install.sh --uninstall: the launcher and login entries and the icon."""
-    for path in (launcher, entry, os.path.join(icon_dir, "clawd.png")):
+    for path in (launcher, entry, os.path.join(icon_dir, "clawd.png"), os.path.join(icon_dir, "clawd.ico")):
         if os.path.exists(path):
             os.remove(path)
 
@@ -1403,18 +1447,16 @@ def autostart_enabled(entry=AUTOSTART):
 
 
 def set_autostart(on, entry=AUTOSTART, launcher=LAUNCHER, icon_dir=DATA_DIR):
-    """Start at login (an XDG autostart entry, which Plasma and GNOME both read).
-    Turning it on also puts Clawd in the app launcher, which stays when it's
-    turned off so he can still be started by hand."""
+    """Start at login: an XDG autostart entry (Plasma and GNOME both read it),
+    or on Windows a shortcut in the Startup folder. Turning it on also puts
+    Clawd in the app launcher (the Start menu), which stays when it's turned
+    off so he can still be started by hand."""
     if not on:
         if os.path.exists(entry):
             os.remove(entry)
         return
-    icon = write_icon(icon_dir)
     for path, auto in ((entry, True), (launcher, False)):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(desktop_entry(icon, autostart=auto))
+        write_entry(path, icon_dir, autostart=auto)
 
 
 def claude_link_for_folder(folder):

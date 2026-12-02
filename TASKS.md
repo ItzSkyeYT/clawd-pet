@@ -33,6 +33,7 @@
 - [x] Runs on Windows: hooks over a named pipe, one Clawd at a time, tests and media tools
 - [x] A status bubble over his head listing Claude Code's sessions (working, waiting, done)
 - [x] Follows a polled pointer every frame while dangling (no lag behind it on Windows)
+- [x] Start at login on Windows (a Startup folder shortcut, no console window)
 
 ## Possible Improvements
 - [ ] Sparkler or a small flourish for subagents
