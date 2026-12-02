@@ -3015,6 +3015,26 @@ class GrabThePointer(unittest.TestCase):
             self.assertEqual(self.hands(), (x + 6 * k + self.pet.grip_offset[0],
                                             y + 2 * k + self.pet.grip_offset[1]))
 
+    def test_a_polled_pointer_is_followed_every_frame(self):
+        # Windows has no desktop feed: the pointer only comes from polling Qt.
+        # Hanging on, he has to read it every frame, not ten times a second.
+        x, y = self.hang_on()
+        spot = [x, y]
+        real_cursor = cp.QCursor
+
+        class Polled:
+            @staticmethod
+            def pos():
+                return QPoint(*spot)
+        cp.QCursor = Polled
+        self.addCleanup(setattr, cp, "QCursor", real_cursor)
+        self.pet._poll_cursor, self.pet._reported_at = True, -1
+        for k in range(1, 40):
+            spot[:] = [x + 6 * k, y + 2 * k]
+            self.pet.advance(16)
+            self.assertEqual(self.hands(), (x + 6 * k + self.pet.grip_offset[0],
+                                            y + 2 * k + self.pet.grip_offset[1]), f"frame {k}")
+
     def test_he_never_covers_the_tip_of_the_pointer(self):
         x, y = self.hang_on()
         for k in range(300):                                  # wherever it goes, clicks go past him

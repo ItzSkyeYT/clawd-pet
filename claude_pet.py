@@ -2796,7 +2796,10 @@ class ClawdPet(QWidget):
                 self.wait += next(self.script)
             except StopIteration:
                 self._next()
-        if self._poll_cursor and self.now - self._polled > 100 and self._reported_at < 0:
+        # Hanging off the pointer he has to keep up with it every frame; ten
+        # times a second is plenty for watching it. (Windows has no desktop feed.)
+        poll_every = 0 if self._dangling else 100
+        if self._poll_cursor and self.now - self._polled > poll_every and self._reported_at < 0:
             self._polled = self.now
             p = QCursor.pos()
             if self.cursor is None or (p.x(), p.y()) != self.cursor[:2]:
@@ -4489,7 +4492,14 @@ class ClawdPet(QWidget):
             if 30 < abs(target - left) <= GRAB_WALK * self.scale:
                 yield from self._walk_to(target)
         self.show_frame("jump", 1)                  # crouch
-        yield 160
+        # His whirled-round frames take ~60 ms each to build the first time:
+        # build them now, while he's still on the floor, not mid-swing.
+        spent, hat = 0.0, self.hat()
+        for face in ("idle", "happy", "surprised", "squeezed"):
+            t = self._ms()
+            self.sp.spin_anim(face, hat)
+            spent += self._ms() - t
+        yield max(16, 160 - spent)
         yield from self._leap_to_pointer()
         yield from self._dangle()
 
