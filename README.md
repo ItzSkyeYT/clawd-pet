@@ -1,13 +1,25 @@
 <div align="center">
 
-<img src="docs/media/wave.gif" width="260" alt="Clawd waving"> <img src="docs/media/work_read.gif" width="260" alt="Clawd reading with his glasses on"> <img src="docs/media/dance.gif" width="260" alt="Clawd dancing">
+<img src="docs/media/banner.gif" width="860" alt="Clawd: four Clawds on a taskbar at night, waving, reading, dancing and celebrating, with a status bubble listing Claude Code sessions">
+
+<br>
+
+[![Linux](https://img.shields.io/badge/Linux-X11%20%7C%20Wayland-d87756?style=flat-square&logo=linux&logoColor=white)](#desktops)
+[![Windows](https://img.shields.io/badge/Windows-10%20%7C%2011-d87756?style=flat-square&logo=windows&logoColor=white)](#windows)
+[![Python](https://img.shields.io/badge/Python-3-34322e?style=flat-square&logo=python&logoColor=white)](#install)
+[![PyQt6](https://img.shields.io/badge/PyQt6-41cd52?style=flat-square&logo=qt&logoColor=white)](#how-it-works)
+[![Claude Code hooks](https://img.shields.io/badge/Claude%20Code-hooks-d87756?style=flat-square&logo=anthropic&logoColor=white)](#claude-code-hooks)
+[![Code: MIT](https://img.shields.io/badge/code-MIT-34322e?style=flat-square)](LICENSE)
+[![Art: all rights reserved](https://img.shields.io/badge/art-all%20rights%20reserved-34322e?style=flat-square)](LICENSE-ASSETS.md)
 
 # Clawd
 
-**Clawd, the Claude Code mascot, as a desktop pet for Linux.**
+**Clawd, the Claude Code mascot, as a desktop pet for Linux and Windows.**
 
 He lives on your taskbar, climbs your windows, follows what Claude Code is doing,<br>
-and reminds you to drink some water.
+shows you which sessions are working and which are done, and reminds you to drink some water.
+
+<img src="docs/media/wave.gif" width="260" alt="Clawd waving"> <img src="docs/media/work_read.gif" width="260" alt="Clawd reading with his glasses on"> <img src="docs/media/dance.gif" width="260" alt="Clawd dancing">
 
 </div>
 
@@ -18,7 +30,7 @@ birthday cake) is drawn on the same pixel grid, in the same palette.
 > Unofficial fan project. Clawd and his artwork belong to Anthropic; this project isn't
 > affiliated with or endorsed by Anthropic.
 
-- [Install](#install)
+- [Install](#install) · [on Windows](#windows)
 - [What he does](#what-he-does): [on his own](#on-his-own) ·
   [with Claude Code](#with-claude-code) · [around your desktop](#around-your-desktop) ·
   [with you](#with-you) · [time and seasons](#time-and-seasons) · [reminders](#reminders)
@@ -53,6 +65,30 @@ Tick **Start at login** in his right-click menu to have him come back each time.
 Clawd runs at a time: starting him again brings the running one back into view (handy on
 desktops without a system tray).
 
+### Windows
+
+He needs Python 3 and PyQt6. In PowerShell:
+
+```powershell
+git clone https://github.com/ItzSkyeYT/clawd-pet
+cd clawd-pet
+python -m venv .venv
+.\.venv\Scripts\python -m pip install PyQt6
+.\.venv\Scripts\pythonw claude_pet.py
+```
+
+For the Claude Code hooks, run `.\.venv\Scripts\python tools\install_hooks.py` (or use
+the button in his Settings). On Windows they're written with the full path to Python,
+so the Microsoft Store's `python3` stub never gets in the way.
+
+To start him from the desktop, make a shortcut to `.venv\Scripts\pythonw.exe` with
+`claude_pet.py` as its argument and the clone as its working folder. A copy in
+`shell:startup` starts him at login. (**Start at login** in his menu writes a Linux
+autostart entry, so it does nothing on Windows yet.)
+
+On Windows he walks the taskbar, roams between monitors, grabs and follows the pointer,
+and follows Claude Code. He can't see other apps' windows yet, so no climbing them.
+
 ### Desktops
 
 He runs on any Linux desktop with X11, or Wayland with XWayland: on Wayland he runs
@@ -69,6 +105,7 @@ your desktop depends on what it tells him:
 | Hyprland | ✓ | ✓ | | |
 | Sway | over X11 apps only | ✓ | | |
 | Other Wayland desktops | over X11 apps only | | | |
+| Windows 10, 11 | ✓ | | | |
 
 On GNOME's Wayland session an X11 app can't see the pointer over other apps, nor their
 windows, so [a small GNOME Shell extension](gnome/clawd-pet@itzskyeyt.github.io) reports
@@ -137,6 +174,20 @@ tool by tool, and it always comes first: he drops whatever he was up to.
 
 Clicking him opens the Claude app's Code tab, straight to the session that's waiting on
 you if there is one (or a terminal running `claude`, without the app).
+
+<img src="docs/media/status_bubble.gif" align="right" width="400" alt="Clawd typing at his laptop, with a bubble over his head: clawd-pet is editing, line-tangle has just finished">
+
+**A status bubble over his head** lists every session, by its folder's name:
+
+- <img src="https://img.shields.io/badge/-working-d97757?style=flat-square" alt="working"> a spinner and the tool it's using
+- <img src="https://img.shields.io/badge/-needs%20you-f2b544?style=flat-square" alt="needs you"> waiting on a permission
+- <img src="https://img.shields.io/badge/-done-7fc77f?style=flat-square" alt="done"> finished (or failed), for a minute
+
+It keeps out of the way of the pointer while he hangs off it, hides for fullscreen
+apps, and goes when there's nothing to list. Turn it off from his right-click menu
+(**Session status bubble**) or in Settings.
+
+<br clear="right">
 
 ### Around your desktop
 
@@ -278,7 +329,7 @@ Right-click → **Settings…** Everything applies at once.
   pick a hat to wear all the time
 - **Reminders**: how often you'd like to be told to take a break, or drink some water
 - **Claude Code**: follow it or not (without touching the hooks), install or remove the
-  hooks, start at login
+  hooks, start at login, and the session status bubble
 
 <br clear="right">
 
@@ -290,15 +341,22 @@ python3 tools/install_hooks.py --remove   # takes them out again
 ```
 
 The hooks are asynchronous, so they can't slow Claude Code down, and `clawd_hook.py`
-sends only event, tool and session names (never your prompts, files or commands) over a
-local socket at `$XDG_RUNTIME_DIR/clawd-pet.sock`. The settings dialog can install them
-too.
+sends only event, tool and session names, plus the name of the session's folder for the
+status bubble (never the full path, your prompts, files or commands), over a local
+socket at `$XDG_RUNTIME_DIR/clawd-pet.sock`, or the named pipe `\\.\pipe\clawd-pet` on
+Windows. The settings dialog can install them too.
 
 The socket also takes commands, handy for scripts and testing:
 
 ```bash
 echo '{"cmd": "play", "action": "dance"}' | nc -U "$XDG_RUNTIME_DIR/clawd-pet.sock"   # OpenBSD netcat
 echo '{"cmd": "play", "action": "dance"}' | socat - "UNIX-CONNECT:$XDG_RUNTIME_DIR/clawd-pet.sock"
+```
+
+On Windows, write to the pipe from Python:
+
+```powershell
+'{"cmd": "play", "action": "dance"}' | python -c "import sys; open(r'\\.\pipe\clawd-pet','wb').write(sys.stdin.buffer.read())"
 ```
 
 `status`, `restart` (he re-execs himself, which also picks up code changes) and
@@ -325,6 +383,7 @@ echo '{"cmd": "play", "action": "dance"}' | socat - "UNIX-CONNECT:$XDG_RUNTIME_D
 python3 -m unittest discover -s tests -v   # offscreen, nothing appears on screen
 node gnome/test.mjs                        # the GNOME extension, against a fake GNOME Shell
 python3 tools/make_media.py                # redraws every GIF in this README
+python3 tools/make_banner.py               # the banner and the status bubble GIF
 ```
 
 The tests run the real behaviours on a fake two-screen desktop. The GIFs are made the

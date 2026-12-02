@@ -30,6 +30,9 @@
       parachute (skydiving first from high up)
 - [x] Startled by a new wallpaper; a birthday party with a cake, balloons and a banner
 - [x] Tests (`python -m unittest discover -s tests -v`)
+- [x] Runs on Windows: hooks over a named pipe, one Clawd at a time, tests and media tools
+- [x] A status bubble over his head listing Claude Code's sessions (working, waiting, done)
+- [x] Follows a polled pointer every frame while dangling (no lag behind it on Windows)
 
 ## Possible Improvements
 - [ ] Sparkler or a small flourish for subagents
