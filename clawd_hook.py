@@ -3,9 +3,11 @@ Claude Code hook: tells the running Clawd pet what Claude Code is doing.
 
 Installed by tools/install_hooks.py as an async hook on the session, prompt,
 tool, permission and stop events. It forwards only the event name, the tool
-name and the session id (never tool inputs, which can hold file contents or
-commands) over a Unix socket, and always exits 0 without printing anything,
-so it can never block, slow or change what Claude Code does.
+name, the session id and the name of the session's folder (for his status
+bubble; never the full path, and never tool inputs, which can hold file
+contents or commands) over a local socket (a named pipe on Windows), and
+always exits 0 without printing anything, so it can never block, slow or
+change what Claude Code does.
 
 Stdlib only; run with `python3 -S` for a fast start.
 """
@@ -36,6 +38,10 @@ def message(payload):
         msg["tool"] = str(payload["tool_name"])[:60]
     if payload.get("notification_type"):
         msg["kind"] = str(payload["notification_type"])[:40]
+    if payload.get("cwd"):                      # just the folder's name, for the status bubble
+        name = os.path.basename(str(payload["cwd"]).replace("\\", "/").rstrip("/"))
+        if name:
+            msg["project"] = name[:40]
     return msg
 
 

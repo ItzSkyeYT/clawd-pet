@@ -1538,6 +1538,16 @@ class ClaudeHooks(unittest.TestCase):
         self.assertNotIn("SECRET", json.dumps(self.pet.last_message))
         self.assertEqual(self.pet.claude_mode(), "busy")
 
+    def test_the_hook_sends_only_the_folders_name(self):
+        spec = __import__("importlib.util").util.spec_from_file_location("clawd_hook", HOOK)
+        hook = __import__("importlib.util").util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        for cwd in ("/home/me/secret-client/clawd-pet", "D:\\Work\\secret\\clawd-pet", "/home/me/clawd-pet/"):
+            msg = hook.message({"hook_event_name": "Stop", "session_id": "s", "cwd": cwd})
+            self.assertEqual(msg["project"], "clawd-pet", cwd)
+            self.assertNotIn("secret", json.dumps(msg))
+        self.assertNotIn("project", hook.message({"hook_event_name": "Stop", "session_id": "s"}))
+
     def test_he_can_stop_following_claude_code(self):
         self.pet.claude_event({"event": "UserPromptSubmit", "session": "a"})
         run_ms(self.pet, 500)
@@ -1984,6 +1994,91 @@ class Lifecycle(unittest.TestCase):
         texts = {a.text() for a in menu.actions()}
         self.assertTrue({"Restart Clawd", "Start at login", "Quit"} <= texts)
         pet.timer.stop()
+
+
+class SessionStatus(unittest.TestCase):
+    def setUp(self):
+        random.seed(3)
+        self.pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        self.pet.start("idle")
+        run_ms(self.pet, 100)
+
+    def tearDown(self):
+        self.pet.timer.stop()
+        if self.pet.bubble is not None:
+            self.pet.bubble.deleteLater()
+        self.pet.deleteLater()
+
+    def ev(self, event, session, **more):
+        self.pet.claude_event({"event": event, "session": session, **more})
+
+    def test_waiting_first_then_working_then_done(self):
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        self.ev("PreToolUse", "a", tool="Read", project="alpha")
+        self.ev("UserPromptSubmit", "b", project="beta")
+        run_ms(self.pet, 100)
+        self.ev("Stop", "b")
+        self.ev("UserPromptSubmit", "c", project="gamma")
+        self.ev("PermissionRequest", "c", tool="Bash")
+        self.ev("SessionStart", "d", project="delta")          # never worked: not listed
+        self.assertEqual(self.pet.bubble_lines(), (("waiting", "gamma", "needs you"),
+                                                   ("busy", "alpha", "Read"),
+                                                   ("done", "beta", "done")))
+
+    def test_done_fades_from_the_list_and_failures_say_so(self):
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        self.ev("StopFailure", "a")
+        self.assertEqual(self.pet.bubble_lines(), (("done", "alpha", "failed"),))
+        run_ms(self.pet, cp.STATUS_DONE_FOR + 500)
+        self.assertEqual(self.pet.bubble_lines(), ())
+
+    def test_long_names_are_cut_short(self):
+        self.ev("PreToolUse", "a", tool="mcp__windows-mcp__Screenshot", project="a-very-long-project-folder-name")
+        self.assertEqual(self.pet.bubble_lines(), (("busy", "a-very-long-proje…", "Screenshot"),))
+
+    def test_a_session_without_a_folder_shows_its_id(self):
+        self.ev("UserPromptSubmit", "0123456789abcdef")
+        self.assertEqual(self.pet.bubble_lines(), (("busy", "01234567", "thinking"),))
+
+    def test_it_can_be_turned_off(self):
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        self.pet.set_pref("status", False)
+        self.assertEqual(self.pet.bubble_lines(), ())
+        self.pet.set_pref("status", True)
+        self.pet.set_pref("claude", False)
+        self.assertEqual(self.pet.bubble_lines(), ())
+
+    def test_the_bubble_sits_over_his_head_and_follows_him(self):
+        self.pet.show()
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        run_ms(self.pet, 200)
+        b = self.pet.bubble
+        self.assertTrue(b is not None and b.isVisible())
+        self.assertEqual(b.lines, (("busy", "alpha", "thinking"),))
+        left, right = self.pet.box_span()
+        self.assertLessEqual(b.y() + b.height(), self.pet.y + self.pet.home_px.y())
+        self.assertAlmostEqual(b.x() + b.width() / 2, (left + right) / 2, delta=2)
+        self.pet.set_box_left(left - 200)
+        self.pet.x = float(self.pet.x)
+        run_ms(self.pet, 50)
+        self.assertAlmostEqual(b.x() + b.width() / 2, (left - 200 + right - 200) / 2, delta=2)
+        img = b.grab().toImage()                               # it really draws something
+        self.assertFalse(img.isNull())
+        self.ev("Stop", "a")
+        run_ms(self.pet, cp.STATUS_DONE_FOR + 500)
+        self.assertFalse(b.isVisible())                        # nothing left to list
+
+    def test_hanging_off_the_pointer_it_keeps_out_of_the_way(self):
+        self.pet.show()
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        run_ms(self.pet, 100)
+        self.assertTrue(self.pet.bubble.isVisible())
+        left, right = self.pet.box_span()
+        self.pet.cursor_moved(int((left + right) / 2), int(self.pet.y + self.pet.home_px.y() - 40))
+        self.pet.play("grab")
+        self.assertTrue(run_ms(self.pet, 3000, until=lambda: self.pet._dangling))
+        run_ms(self.pet, 50)
+        self.assertFalse(self.pet.bubble.isVisible())
 
 
 class Installer(unittest.TestCase):
