@@ -25,7 +25,8 @@
       confetti, Halloween bats
 - [x] Water and break reminders, acknowledged with a click; they stay up until Done, on
       screen, and he takes the ladder to the screen you're working on
-- [x] Grabs the pointer and dangles from it; spin him round it
+- [x] Grabs the pointer and dangles from it; spin him round it; press the wheel to make
+      him let go (Windows)
 - [x] Climbs window sides, jumps between windows, floats down under an umbrella or a
       parachute (skydiving first from high up)
 - [x] Startled by a new wallpaper; a birthday party with a cake, balloons and a banner

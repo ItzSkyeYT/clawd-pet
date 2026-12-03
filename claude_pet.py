@@ -809,6 +809,19 @@ def cursor_grip(path=os.path.expanduser("~/.config/kcminputrc")):
     return round(size * 7 / 24), round(size * 16 / 24)
 
 
+def middle_button_down():
+    """Is the wheel (middle button) held down, whatever window the pointer is
+    over? While he hangs off the pointer its clicks go through him to the
+    app below, so Qt never sees them: Windows can be asked directly. Elsewhere
+    there's no asking, so never."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(ctypes.windll.user32.GetAsyncKeyState(0x04) & 0x8000)    # VK_MBUTTON
+    except (AttributeError, OSError):
+        return False
+
+
 def poke_rows(idle):
     """Poking with the right arm stretched out: 3 px further, a pixel thinner."""
     body = idle[0][4]
@@ -4775,10 +4788,15 @@ class ClawdPet(QWidget):
         face, face_until = "idle", 0.0
         tired_at = None
         last_t = self.now - TICK_MS                    # the first step draws him hanging straight away
+        wheel = middle_button_down()                   # held since before he grabbed: not a click
         while True:
             c = self.cursor
             if c is None:
                 break
+            pressed = middle_button_down()
+            if pressed and not wheel:                  # the wheel pressed: let go
+                self._release = True
+            wheel = pressed
             # the pointer's speed over the time that really passed: ticks come
             # unevenly, and a whirl mistaken for a shake would throw him off
             dt = min(0.1, (self.now - last_t) / 1000)

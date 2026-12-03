@@ -114,7 +114,8 @@ to what Claude Code is doing.
   right round it, over the top and all; a good spin leaves him dizzy (stars), and letting
   go mid-spin flings him. Left hanging around near him (off to one side,
   he walks under it) it gets grabbed now and then: 80%, 45 s apart (15 s when lively). He lets go when he's had enough (hanging by one hand first) or when you shake the
-  pointer back and forth, and drops with the swing you gave him. Never over the tip, so
+  pointer back and forth or press the wheel (Windows only: `middle_button_down()` asks
+  user32, since the click goes through him to the app below), and drops with the swing you gave him. Never over the tip, so
   your clicks always go through. Play → "Grab the pointer" sends him after it wherever it
   is; the setting is under Reactions
 - He watches a nearby pointer and glances at it now and then (on KDE Wayland a KWin

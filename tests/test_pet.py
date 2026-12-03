@@ -3303,6 +3303,41 @@ class GrabThePointer(unittest.TestCase):
         self.assertFalse(self.pet._dangling)
         self.assertEqual(self.launched, [])
 
+    def test_a_middle_click_anywhere_makes_him_let_go(self):
+        down = [False]
+        real, cp.middle_button_down = cp.middle_button_down, lambda: down[0]
+        try:
+            self.hang_on()
+            run_ms(self.pet, 200)
+            self.assertTrue(self.pet._dangling)
+            down[0] = True                                  # the wheel pressed, over another app
+            run_ms(self.pet, 50)
+            self.assertFalse(self.pet._dangling)
+            self.assertEqual(self.launched, [])
+            self.assertGreater(self.pet._grab_cool, self.pet.now)   # and he doesn't jump straight back on
+        finally:
+            cp.middle_button_down = real
+
+    def test_a_wheel_already_held_when_he_grabs_is_not_a_click(self):
+        down = [True]
+        real, cp.middle_button_down = cp.middle_button_down, lambda: down[0]
+        try:
+            self.hang_on()
+            run_ms(self.pet, 300)
+            self.assertTrue(self.pet._dangling)            # held since before: not a press
+            down[0] = False
+            run_ms(self.pet, 50)
+            self.assertTrue(self.pet._dangling)
+            down[0] = True                                  # pressed again: that one counts
+            run_ms(self.pet, 50)
+            self.assertFalse(self.pet._dangling)
+        finally:
+            cp.middle_button_down = real
+
+    @unittest.skipUnless(sys.platform == "win32", "reads the wheel button through user32")
+    def test_windows_reads_the_wheel_button(self):
+        self.assertIn(cp.middle_button_down(), (True, False))
+
     def test_anything_else_taking_over_ends_the_dangle(self):
         x, y = self.hang_on()
         self.pet.start("held")
