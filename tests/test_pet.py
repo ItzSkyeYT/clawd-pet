@@ -21,7 +21,10 @@ import time
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-os.environ["QT_QPA_PLATFORM"] = "offscreen:configfile=" + os.path.join(ROOT, "tests", "screens.json")
+SCREENS = os.path.join(ROOT, "tests", "screens.json")
+if os.name == "nt":                              # Qt splits the platform spec on ':', so no "D:\..."
+    SCREENS = os.path.relpath(SCREENS).replace("\\", "/")
+os.environ["QT_QPA_PLATFORM"] = "offscreen:configfile=" + SCREENS
 os.environ["CLAWD_NO_DESKTOP_ICONS"] = "1"      # never read the real desktop's icons in tests
 sys.path.insert(0, ROOT)
 
@@ -1535,6 +1538,16 @@ class ClaudeHooks(unittest.TestCase):
         self.assertNotIn("SECRET", json.dumps(self.pet.last_message))
         self.assertEqual(self.pet.claude_mode(), "busy")
 
+    def test_the_hook_sends_only_the_folders_name(self):
+        spec = __import__("importlib.util").util.spec_from_file_location("clawd_hook", HOOK)
+        hook = __import__("importlib.util").util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        for cwd in ("/home/me/secret-client/clawd-pet", "D:\\Work\\secret\\clawd-pet", "/home/me/clawd-pet/"):
+            msg = hook.message({"hook_event_name": "Stop", "session_id": "s", "cwd": cwd})
+            self.assertEqual(msg["project"], "clawd-pet", cwd)
+            self.assertNotIn("secret", json.dumps(msg))
+        self.assertNotIn("project", hook.message({"hook_event_name": "Stop", "session_id": "s"}))
+
     def test_he_can_stop_following_claude_code(self):
         self.pet.claude_event({"event": "UserPromptSubmit", "session": "a"})
         run_ms(self.pet, 500)
@@ -1964,6 +1977,38 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(os.path.exists(entry))
         self.assertTrue(os.path.exists(launcher))           # still startable by hand
 
+    def test_windows_runs_him_without_a_console(self):
+        tmp = self.tmp
+        for name in ("python.exe", "pythonw.exe"):
+            open(os.path.join(tmp, name), "w").close()
+        self.assertEqual(cp.windowless_python(os.path.join(tmp, "python.exe")), os.path.join(tmp, "pythonw.exe"))
+        self.assertEqual(cp.windowless_python(os.path.join(tmp, "pythonw.exe")), os.path.join(tmp, "pythonw.exe"))
+        os.remove(os.path.join(tmp, "pythonw.exe"))
+        self.assertEqual(cp.windowless_python(os.path.join(tmp, "python.exe")), os.path.join(tmp, "python.exe"))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows shortcuts")
+    def test_start_at_login_on_windows_is_a_startup_shortcut(self):
+        entry = os.path.join(self.tmp, "Startup", "Clawd.lnk")
+        launcher = os.path.join(self.tmp, "Programs", "Clawd.lnk")
+        self.assertFalse(cp.autostart_enabled(entry))
+        cp.set_autostart(True, entry, launcher, icon_dir=self.tmp)
+        self.assertTrue(cp.autostart_enabled(entry))
+        self.assertTrue(os.path.exists(launcher))           # also in the Start menu
+        script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK); "
+                  "$s.TargetPath; $s.Arguments; $s.WorkingDirectory; $s.IconLocation")
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                             env={**os.environ, "LNK": entry}, capture_output=True, text=True,
+                             timeout=30).stdout.splitlines()
+        target, args, folder, icon = out[:4]
+        self.assertEqual(os.path.normcase(target), os.path.normcase(cp.windowless_python(sys.executable)))
+        self.assertIn(os.path.join(ROOT, "claude_pet.py"), args)
+        self.assertEqual(os.path.normcase(folder), os.path.normcase(ROOT))
+        self.assertTrue(icon.startswith(os.path.join(self.tmp, "clawd.ico")))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "clawd.ico")))
+        cp.set_autostart(False, entry, launcher, icon_dir=self.tmp)
+        self.assertFalse(cp.autostart_enabled(entry))
+        self.assertTrue(os.path.exists(launcher))           # still startable by hand
+
     def test_a_second_clawd_notices_the_first(self):
         sock = os.path.join(self.tmp, "pet.sock")
         self.assertFalse(cp.already_running(sock))
@@ -1981,6 +2026,91 @@ class Lifecycle(unittest.TestCase):
         texts = {a.text() for a in menu.actions()}
         self.assertTrue({"Restart Clawd", "Start at login", "Quit"} <= texts)
         pet.timer.stop()
+
+
+class SessionStatus(unittest.TestCase):
+    def setUp(self):
+        random.seed(3)
+        self.pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        self.pet.start("idle")
+        run_ms(self.pet, 100)
+
+    def tearDown(self):
+        self.pet.timer.stop()
+        if self.pet.bubble is not None:
+            self.pet.bubble.deleteLater()
+        self.pet.deleteLater()
+
+    def ev(self, event, session, **more):
+        self.pet.claude_event({"event": event, "session": session, **more})
+
+    def test_waiting_first_then_working_then_done(self):
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        self.ev("PreToolUse", "a", tool="Read", project="alpha")
+        self.ev("UserPromptSubmit", "b", project="beta")
+        run_ms(self.pet, 100)
+        self.ev("Stop", "b")
+        self.ev("UserPromptSubmit", "c", project="gamma")
+        self.ev("PermissionRequest", "c", tool="Bash")
+        self.ev("SessionStart", "d", project="delta")          # never worked: not listed
+        self.assertEqual(self.pet.bubble_lines(), (("waiting", "gamma", "needs you"),
+                                                   ("busy", "alpha", "Read"),
+                                                   ("done", "beta", "done")))
+
+    def test_done_fades_from_the_list_and_failures_say_so(self):
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        self.ev("StopFailure", "a")
+        self.assertEqual(self.pet.bubble_lines(), (("done", "alpha", "failed"),))
+        run_ms(self.pet, cp.STATUS_DONE_FOR + 500)
+        self.assertEqual(self.pet.bubble_lines(), ())
+
+    def test_long_names_are_cut_short(self):
+        self.ev("PreToolUse", "a", tool="mcp__windows-mcp__Screenshot", project="a-very-long-project-folder-name")
+        self.assertEqual(self.pet.bubble_lines(), (("busy", "a-very-long-proje…", "Screenshot"),))
+
+    def test_a_session_without_a_folder_shows_its_id(self):
+        self.ev("UserPromptSubmit", "0123456789abcdef")
+        self.assertEqual(self.pet.bubble_lines(), (("busy", "01234567", "thinking"),))
+
+    def test_it_can_be_turned_off(self):
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        self.pet.set_pref("status", False)
+        self.assertEqual(self.pet.bubble_lines(), ())
+        self.pet.set_pref("status", True)
+        self.pet.set_pref("claude", False)
+        self.assertEqual(self.pet.bubble_lines(), ())
+
+    def test_the_bubble_sits_over_his_head_and_follows_him(self):
+        self.pet.show()
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        run_ms(self.pet, 200)
+        b = self.pet.bubble
+        self.assertTrue(b is not None and b.isVisible())
+        self.assertEqual(b.lines, (("busy", "alpha", "thinking"),))
+        left, right = self.pet.box_span()
+        self.assertLessEqual(b.y() + b.height(), self.pet.y + self.pet.home_px.y())
+        self.assertAlmostEqual(b.x() + b.width() / 2, (left + right) / 2, delta=2)
+        self.pet.set_box_left(left - 200)
+        self.pet.x = float(self.pet.x)
+        run_ms(self.pet, 50)
+        self.assertAlmostEqual(b.x() + b.width() / 2, (left - 200 + right - 200) / 2, delta=2)
+        img = b.grab().toImage()                               # it really draws something
+        self.assertFalse(img.isNull())
+        self.ev("Stop", "a")
+        run_ms(self.pet, cp.STATUS_DONE_FOR + 500)
+        self.assertFalse(b.isVisible())                        # nothing left to list
+
+    def test_hanging_off_the_pointer_it_keeps_out_of_the_way(self):
+        self.pet.show()
+        self.ev("UserPromptSubmit", "a", project="alpha")
+        run_ms(self.pet, 100)
+        self.assertTrue(self.pet.bubble.isVisible())
+        left, right = self.pet.box_span()
+        self.pet.cursor_moved(int((left + right) / 2), int(self.pet.y + self.pet.home_px.y() - 40))
+        self.pet.play("grab")
+        self.assertTrue(run_ms(self.pet, 3000, until=lambda: self.pet._dangling))
+        run_ms(self.pet, 50)
+        self.assertFalse(self.pet.bubble.isVisible())
 
 
 class Installer(unittest.TestCase):
@@ -3012,6 +3142,26 @@ class GrabThePointer(unittest.TestCase):
             self.assertEqual(self.hands(), (x + 6 * k + self.pet.grip_offset[0],
                                             y + 2 * k + self.pet.grip_offset[1]))
 
+    def test_a_polled_pointer_is_followed_every_frame(self):
+        # Windows has no desktop feed: the pointer only comes from polling Qt.
+        # Hanging on, he has to read it every frame, not ten times a second.
+        x, y = self.hang_on()
+        spot = [x, y]
+        real_cursor = cp.QCursor
+
+        class Polled:
+            @staticmethod
+            def pos():
+                return QPoint(*spot)
+        cp.QCursor = Polled
+        self.addCleanup(setattr, cp, "QCursor", real_cursor)
+        self.pet._poll_cursor, self.pet._reported_at = True, -1
+        for k in range(1, 40):
+            spot[:] = [x + 6 * k, y + 2 * k]
+            self.pet.advance(16)
+            self.assertEqual(self.hands(), (x + 6 * k + self.pet.grip_offset[0],
+                                            y + 2 * k + self.pet.grip_offset[1]), f"frame {k}")
+
     def test_he_never_covers_the_tip_of_the_pointer(self):
         x, y = self.hang_on()
         for k in range(300):                                  # wherever it goes, clicks go past him
@@ -3152,6 +3302,41 @@ class GrabThePointer(unittest.TestCase):
         run_ms(self.pet, 50)
         self.assertFalse(self.pet._dangling)
         self.assertEqual(self.launched, [])
+
+    def test_a_middle_click_anywhere_makes_him_let_go(self):
+        down = [False]
+        real, cp.middle_button_down = cp.middle_button_down, lambda: down[0]
+        try:
+            self.hang_on()
+            run_ms(self.pet, 200)
+            self.assertTrue(self.pet._dangling)
+            down[0] = True                                  # the wheel pressed, over another app
+            run_ms(self.pet, 50)
+            self.assertFalse(self.pet._dangling)
+            self.assertEqual(self.launched, [])
+            self.assertGreater(self.pet._grab_cool, self.pet.now)   # and he doesn't jump straight back on
+        finally:
+            cp.middle_button_down = real
+
+    def test_a_wheel_already_held_when_he_grabs_is_not_a_click(self):
+        down = [True]
+        real, cp.middle_button_down = cp.middle_button_down, lambda: down[0]
+        try:
+            self.hang_on()
+            run_ms(self.pet, 300)
+            self.assertTrue(self.pet._dangling)            # held since before: not a press
+            down[0] = False
+            run_ms(self.pet, 50)
+            self.assertTrue(self.pet._dangling)
+            down[0] = True                                  # pressed again: that one counts
+            run_ms(self.pet, 50)
+            self.assertFalse(self.pet._dangling)
+        finally:
+            cp.middle_button_down = real
+
+    @unittest.skipUnless(sys.platform == "win32", "reads the wheel button through user32")
+    def test_windows_reads_the_wheel_button(self):
+        self.assertIn(cp.middle_button_down(), (True, False))
 
     def test_anything_else_taking_over_ends_the_dangle(self):
         x, y = self.hang_on()
