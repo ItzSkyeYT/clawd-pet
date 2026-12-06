@@ -29,8 +29,8 @@ sys.path.insert(0, ROOT)
 
 from PIL import Image  # noqa: E402
 from PyQt6.QtCore import QLocale, QPoint, QRect, Qt  # noqa: E402
-from PyQt6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygon  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QStyleFactory  # noqa: E402
+from PyQt6.QtGui import QPixmap, QColor, QFont, QImage, QPainter, QPen, QPolygon  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QScrollArea, QStyleFactory  # noqa: E402
 
 QLocale.setDefault(QLocale(QLocale.Language.English, QLocale.Country.UnitedKingdom))
 APP = QApplication.instance() or QApplication([])
@@ -671,6 +671,21 @@ def _arrive():
     st.save("arrive", max_h=440)
 
 
+@scene("snowhush", "time", "With Snowhush: snow piles on his hat, and he shakes it off")
+def _snowhush():
+    st = Stage(clock=cp.dt.datetime(2026, 12, 18, 15, 0) if hasattr(cp, "dt") else AFTERNOON)
+    st.pet.prefs["hat"] = "santa_hat"
+    st.pet.settle_hat()
+    st.stand(900)
+    st.pet.weather = {"snow"}
+    st.run(400)
+    st.pet.play("shake_weather")
+    st.settle("shake_weather", ms=20_000, tail=500)
+    st.pet.play("catch_weather")
+    st.settle("catch_weather", ms=20_000, tail=600)
+    st.save("snowhush", "S")
+
+
 @scene("goodbye", "you", "Quit him and he goes the way that emoji does")
 def _goodbye():
     st = Stage()
@@ -842,6 +857,18 @@ def settings_png():
         d.login.setChecked(True)
         d.adjustSize()
         pm = d.grab()
+        scroll = d.findChild(QScrollArea)          # it scrolls on a small screen: show all of it
+        if scroll is not None:
+            body = scroll.widget()
+            body.resize(body.sizeHint())
+            inside, buttons = body.grab(), d.findChild(QDialogButtonBox).grab()
+            pad = 10
+            pm = QPixmap(inside.width() + 2 * pad, inside.height() + buttons.height() + 3 * pad)
+            pm.fill(d.palette().window().color())
+            p = QPainter(pm)
+            p.drawPixmap(pad, pad, inside)
+            p.drawPixmap(pm.width() - pad - buttons.width(), inside.height() + 2 * pad, buttons)
+            p.end()
     finally:
         cp.hooks_installed = real
         APP.setStyle("Fusion")

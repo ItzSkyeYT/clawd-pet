@@ -26,8 +26,32 @@ Budgie and XFCE.
 **Windows** (`desktop_kind()` is `"windows"`): ctypes code lives in `win_desktop.py` (the window
 list, desktop icons from the shell's `IFolderView`, wallpaper state, shortcuts); rows are
 converted to Qt's scaled pixels. The hook talks over a named pipe with overlapped, time-limited
-I/O. `build.ps1` makes `dist\Clawd\Clawd.exe`; `install.ps1` installs it. Login start is a
-Startup-folder shortcut, and Restart launches a new process.
+I/O, on `\\.\pipe\clawd-pet-<user>` (`clawd_hook.socket_path()`, which `socket_path()` and
+`send_to_running()` use too). `build.ps1` makes `dist\Clawd\Clawd.exe`; `install.ps1` installs
+it. Login start is a Startup-folder shortcut (`launch_command()`: Clawd.exe, or
+`windowless_python()` and this script), and Restart launches a new process. Without a
+desktop feed the pointer is polled every frame while he dangles from it.
+
+**Playtime** (`playtime.py`, `pet.fun`; with `garden.py`, `moods.py`, `music.py`, art in
+`sprites/playthings.py`, by hmAdil): the flower bed and gifts, toys, visitors, rain, moods,
+music, focus sessions, battery, his bed, screen antics. Prefs `garden`, `visitors`,
+`moods`, `music`, `battery`, `songs`, `music_style`; activity `nonstop`. The readers it's
+started with: Windows' speaker meter, power and media controls (`win_desktop.py`,
+`win_media.py`); on Linux `linux_desktop.py`: the battery from `/sys/class/power_supply`
+(not "Device"-scoped ones: mice, pens) and the players over MPRIS (`NowPlaying`, async
+QtDBus), where a playing player stands in for the level (`TOLD_LEVEL`), so beats come at
+the steady pulse.
+
+**Snowhush** (issue #2): it settles snow on windows KWin calls normal, dialog or utility,
+and Qt's tool windows are utility ones. `linux_desktop.pass_snow()` marks each of his
+windows (the pet, `Prop`, `StatusBubble`, playtime's `Thing` and `Bubble`) as a
+notification over xprop, after `WA_TranslucentBackground` (it creates the native window)
+and before it's shown; his KWin script finds the drop target by title, since it's no
+longer the only clawd-pet notification. `snowhush_weather()` (every `WEATHER_EVERY` ms,
+`pet.weather`) says what's falling from `/proc` and `~/.config/snowhush/settings`
+(mode 0 snow, 1 leaves, 2 rain, 3 blossom; `mixed`, `mix0`, `mix1`): then `catch_weather`
+(eyes up, `pose("catch")`, his own specks landing on his head) and `shake_weather`
+(`PILES` on his head or hat, then a shiver) join his own scenes (pref `weather`).
 
 - **Start at login**: tick "Start at login" in his menu (writes
   `~/.config/autostart/clawd-pet.desktop`, and a "Clawd" entry in the app launcher; on
@@ -44,7 +68,7 @@ python tools/install_hooks.py --remove   # takes them out again
 ```
 `clawd_hook.py` forwards event, tool and session names, and the basename of the
 session's folder for the status bubble (never tool inputs or the full path), over
-`$XDG_RUNTIME_DIR/clawd-pet.sock` (`\\.\pipe\clawd-pet` on Windows, where the hook
+`$XDG_RUNTIME_DIR/clawd-pet.sock` (`\\.\pipe\clawd-pet-<user>` on Windows, where the hook
 command names the real Python's full path). The socket also takes `{"cmd": "status"}`,
 `{"cmd": "icons"}` and `{"cmd": "play", "action": "climb"}` (handy for testing; any
 name in `PLAYABLE`, including `yawn`, `coffee`, `remind_water`) and
@@ -184,7 +208,11 @@ to what Claude Code is doing.
 
 ## Layout
 - `claude_pet.py`: the app (sprite loading, behaviours, physics, hooks socket, launcher)
-- `clawd_hook.py`: the Claude Code hook (stdlib only, always exits 0 silently)
+- `clawd_hook.py`: the Claude Code hook (stdlib only, always exits 0 silently); its
+  `connect()` (a Unix socket, or the overlapped Windows pipe client) is the app's too
+- `playtime.py`, `garden.py`, `moods.py`, `music.py`: the playtime (see above);
+  `win_desktop.py`, `win_media.py`: Windows' desktop, power, sound level and song names;
+  `linux_desktop.py`: Linux's battery and players, and Snowhush
 - `tools/install_hooks.py`: adds/removes the hooks in `~/.claude/settings.json`
 - `install.sh`: installs for the user (PyQt6 from the distro or a venv, `~/.local/bin/clawd-pet`,
   menu and login entries through `claude_pet.py --install [--autostart]`, hooks, the GNOME

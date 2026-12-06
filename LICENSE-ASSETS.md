@@ -27,6 +27,12 @@ includes:
 
 To ask, open an issue on this repository.
 
+## Art by contributors
+
+The playtime's art (`sprites/playthings.py`: the flower bed, toys, visitors and the rest,
+and his bed in `sprites/extras.py`) was drawn by [hmAdil](https://github.com/hmAdil).
+It's shared here on these same terms, but it's theirs: for any other use of it, ask them.
+
 ## Clawd belongs to Anthropic
 
 Clawd is Anthropic's character, and the frames in `sprites/clawd.json` are traced from

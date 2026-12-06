@@ -312,6 +312,18 @@ Claude Code event ─→ clawd_hook.py (async hook) ─→ Unix socket ─→ Cl
   it), then `layers` (props), then `front` (the cloud platform), then particles; the
   window mask covers all of them
 
+## Snowhush (desktop weather)
+- On KDE, Snowhush's KWin script sends every window with `solid` = (normal, dialog or
+  utility) and not a popup; snow settles on solid windows at least 80x40, and every
+  window in front hides the drift behind it. Qt's `Tool` windows are `_NET_WM_WINDOW_TYPE_UTILITY`,
+  so his box held snow. `linux_desktop.pass_snow()` sets `_NET_WM_WINDOW_TYPE_NOTIFICATION`
+  on each of his windows before they're mapped; measured with a KWin probe script:
+  `utility=true SOLID=true` before, `notification=true SOLID=false` after. His box still
+  hides a drift on a window behind it: only Snowhush skipping non-solid windows there
+  would change that
+- `snowhush_weather()` looks for a `snowhush` process and reads its settings file
+  (`key=value` lines; mode numbers from its `core/src/modes.rs`)
+
 ## Platform notes
 - Unmanaged window (`X11BypassWindowManagerHint`): KWin keeps managed X11 windows
   inside X11's single work area, which pinned him mid-screen on the taller monitor

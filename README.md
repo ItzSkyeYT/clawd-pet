@@ -27,81 +27,21 @@ Every animation is traced pixel for pixel from Anthropic's official Clawd GIFs, 
 moves the way he does in the Claude apps. The rest (hats, props, the umbrella, the
 birthday cake) is drawn on the same pixel grid, in the same palette.
 
-> **This is a fork.** Clawd's desktop pet was made by Mel Boro:
-> [ItzSkyeYT/clawd-pet](https://github.com/ItzSkyeYT/clawd-pet), for Linux. This fork adds
-> a [Windows version](#windows) and [some extras](#what-this-fork-adds). The Windows work
-> is on the `windows` branch.
-
 > Unofficial fan project. Clawd and his artwork belong to Anthropic; this project isn't
 > affiliated with or endorsed by Anthropic.
 
-- [Install](#install) · [on Windows](#windows)
-- [What he does](#what-he-does): [on his own](#on-his-own) ·
+- [Install](#install): [Linux](#linux) · [Windows](#windows)
+- [What he does](#what-he-does): [on his own](#on-his-own) · [playtime](#playtime) ·
   [with Claude Code](#with-claude-code) · [around your desktop](#around-your-desktop) ·
-  [with you](#with-you) · [time and seasons](#time-and-seasons) · [reminders](#reminders)
+  [with you](#with-you) · [time and seasons](#time-and-seasons) · [Snowhush](#snowhush) ·
+  [reminders](#reminders)
 - [Controls](#controls) · [Settings](#settings) · [Claude Code hooks](#claude-code-hooks)
-- [How it works](#how-it-works) · [Development](#development) · [License](#license)
+- [How it works](#how-it-works) · [Development](#development) · [Thanks](#thanks) ·
+  [License](#license)
 
-## What this fork adds
+## Install
 
-Built and tested on Windows 11. I haven't tried these on Linux.
-
-- **Non-stop activity:** he's always up to something, or asleep.
-- **A bed** for his naps.
-- **Screen antics:** he inspects your taskbar, climbs the side of the screen and hangs upside down from the top.
-- **A Play menu that stays open**, so you can try one thing after another.
-- **A flower bed** on the desktop. It grows from seed to bloom; he waters and weeds it. Click it to water, drag it to move it. Flowers droop when thirsty and never die.
-- **Flower gifts:** now and then he brings you one. Click him to take it; see **Flower collection…** in his menu.
-- **Toys:** a ball, cookies, hide and seek, fishing off the taskbar.
-- **Visitors and weather:** butterflies, bees, a snail, the odd shower.
-- **Moods:** happy, playful, bored, sleepy, grumpy, proud. A small bubble says when he's bored or grumpy.
-- **Music:** while anything plays he puts headphones on. With windows open he sits beside you and studies, nodding along; on a clear desktop he dances (choose one or the other under **While music plays**).
-  - He sways to soft parts and leaps to big ones, and sometimes brings out a guitar, drums or a microphone.
-  - After a few songs (or eight minutes) on a clear desktop, a disco ball and coloured lights come down. The flowers sway and butterflies bob in time.
-  - Three minutes of quiet music sends him to sleep. A loud part wakes him.
-  - He says the name of each new song, as Windows' media controls report it. It's never saved or sent anywhere.
-  - For energy and beats he reads only the speaker level, never the audio, so a player turned well down counts as quiet.
-- **Focus session:** pick 10, 25 or 50 minutes from his menu. He studies with you, and finishing makes a flower bloom.
-- **Battery:** sluggish when low, cheers when plugged in.
-
-The flower bed, ball, cookie, visitors, rain and his bed only show while no window is on screen. Each of these can be switched off under **Settings → Playtime**.
-
-## Windows
-
-You need 64-bit Windows 10 or 11 and [Python](https://www.python.org/downloads/) 3.10 or
-newer (tick **Add python.exe to PATH** in its installer). Tested on Windows 11 with Python
-3.10.
-
-1. Get the code: `git clone https://github.com/hmAdil/clawd-pet`, or use **Code → Download
-   ZIP** on this page and unzip it.
-2. Open PowerShell in that folder and build him. The first build downloads what it needs,
-   so be online and give it a few minutes:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\build.ps1
-   ```
-
-3. Add him to the Start menu. It asks whether he should start at sign-in and follow Claude
-   Code:
-
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\install.ps1
-   ```
-
-4. Open **Clawd** from the Start menu. Right-click him for everything he can do.
-
-Keep the folder where it is, because the Start menu entry points into it. To update, run
-`git pull` and build again. To remove him, run `install.ps1` the same way with `-Uninstall`
-on the end.
-
-He stands on your taskbar and climbs your windows, ducks for fullscreen ones, visits
-desktop icons (while they're shown), gets a fright from a new wallpaper and follows Claude
-Code, as on Linux. The pet listens on a named pipe, `\\.\pipe\clawd-pet-<user>`, which
-takes the same JSON commands as the Linux socket.
-
-## Install (Linux)
-
-These steps install Mel Boro's original, which is the one to use on Linux.
+### Linux
 
 ```bash
 git clone https://github.com/ItzSkyeYT/clawd-pet
@@ -131,7 +71,10 @@ desktops without a system tray).
 
 ### Windows
 
-He needs Python 3 and PyQt6. In PowerShell:
+He runs on Windows 10 and 11 with Python 3.10 or newer (tick **Add python.exe to PATH**
+in its installer), two ways.
+
+**From the source**, in PowerShell:
 
 ```powershell
 git clone https://github.com/ItzSkyeYT/clawd-pet
@@ -141,17 +84,29 @@ python -m venv .venv
 .\.venv\Scripts\pythonw claude_pet.py
 ```
 
-For the Claude Code hooks, run `.\.venv\Scripts\python tools\install_hooks.py` (or use
-the button in his Settings). On Windows they're written with the full path to Python,
-so the Microsoft Store's `python3` stub never gets in the way.
+For the Claude Code hooks, run `.\.venv\Scripts\python tools\install_hooks.py` (or use the
+button in his Settings). On Windows they're written with the full path to Python, so the
+Microsoft Store's `python3` stub never gets in the way.
 
-Tick **Start at login** in his right-click menu (or in Settings): it puts a `Clawd`
-shortcut in your Startup folder, which starts him without a console window each time
-you sign in, and one in the Start menu, which stays when you untick it so you can
-still start him by hand.
+**As `Clawd.exe`**, built from the same folder: `build.ps1` packages him (downloading
+PyQt6, PyInstaller and the bits that read the song's name the first time, so be online),
+and `install.ps1` puts him in the Start menu, asking whether he should start at sign-in
+and follow Claude Code:
 
-On Windows he walks the taskbar, roams between monitors, grabs and follows the pointer,
-and follows Claude Code. He can't see other apps' windows yet, so no climbing them.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Keep the folder where it is, since the Start menu entry points into it. To update, `git
+pull` and build again; `install.ps1 -Uninstall` takes him out again.
+
+Either way, **Start at login** in his menu puts a `Clawd` shortcut in your Startup folder
+(no console window), and one in the Start menu that stays when you untick it. On Windows
+he walks your taskbar, climbs your windows, ducks for fullscreen ones, visits your
+desktop icons, gets a fright from a new wallpaper and follows Claude Code, as on Linux.
+He listens on the named pipe `\\.\pipe\clawd-pet-<your user name>`, which takes the same
+commands as the Linux socket.
 
 ### Desktops
 
@@ -169,7 +124,7 @@ your desktop depends on what it tells him:
 | Hyprland | ✓ | ✓ | | |
 | Sway | over X11 apps only | ✓ | | |
 | Other Wayland desktops | over X11 apps only | | | |
-| Windows 10, 11 | ✓ | | | |
+| Windows 10, 11 | ✓ | ✓ | ✓ | ✓ |
 
 On GNOME's Wayland session an X11 app can't see the pointer over other apps, nor their
 windows, so [a small GNOME Shell extension](gnome/clawd-pet@itzskyeyt.github.io) reports
@@ -217,6 +172,34 @@ down: longer rests, more naps.
 <td align="center" colspan="2"><img src="docs/media/race.gif" width="669" alt=""><br><sub>Go karting</sub></td>
 </tr>
 </table>
+
+### Playtime
+
+Around him on the desktop, while no window is in the way:
+
+- **A flower bed** grows from seed to bloom; he waters and weeds it. Click it to water,
+  drag it somewhere else. Flowers droop when they're thirsty and never die. Now and then
+  he brings you one: click him to take it (**Flower collection…** in his menu keeps them).
+- **Toys**: a ball, cookies, hide and seek, fishing off the taskbar. And **visitors**:
+  butterflies, bees, a snail, the odd shower. His **bed**, for his naps.
+- **Screen antics**: he inspects your taskbar, climbs the side of the screen and hangs
+  upside down from the top.
+- **Moods**: happy, playful, bored, sleepy, grumpy, proud; a little bubble says when he's
+  bored or grumpy.
+- **Music**: while something plays he puts his headphones on. With windows open he sits
+  beside you and studies, nodding along; on a clear desktop he dances, sometimes with a
+  guitar, drums or a microphone, and after a few songs a disco ball comes down. He says
+  each new song's name. On Windows he also sways to soft parts, leaps to big ones and
+  dozes off to three minutes of quiet music, from the speaker level (never the sound
+  itself); on Linux he goes by what your player says over MPRIS (Spotify, browsers, VLC...),
+  so it's a steady beat. Song names stay in memory, never saved or sent anywhere.
+- **A focus session**: 10, 25 or 50 minutes from his menu. He studies with you, and
+  finishing makes a flower bloom.
+- **Battery**: sluggish when it's low, cheering when you plug in.
+
+Each has its switch under **Settings → Playtime**; **Non-stop** under how lively he is
+keeps him always up to something (or asleep). The Play menu stays open, so you can try
+one thing after another.
 
 ### With Claude Code
 
@@ -338,6 +321,19 @@ the season.
 </tr>
 </table>
 
+### Snowhush
+
+<img src="docs/media/snowhush.gif" align="right" width="178" alt="Clawd in his Santa hat: snow piles on it, he shakes it off, then catches flakes on his head">
+
+With [Snowhush](https://github.com/mbezruchko/Snowhush) letting snow fall on your desktop,
+it falls past him rather than piling up on his invisible box, and he plays in it: he
+catches flakes on the top of his head, and lets them pile up there (or on his Santa hat)
+until he notices and shakes it all off. In autumn leaves, rain or cherry blossom mode,
+it's leaves, raindrops or petals. He reads its mode from its settings; the switch is
+under **Settings → Reactions**, and Play has both.
+
+<br clear="right">
+
 ### Reminders
 
 A reminder stays up until you press its **Done** button: through dragging, fullscreen and
@@ -387,8 +383,10 @@ Right-click → **Settings…** Everything applies at once.
   scenes), his size, and quiet mode (he stays put; Claude Code still shows)
 - **What he does on his own**: untick what you'd rather he didn't do by himself. The
   Play menu keeps everything
+- **Playtime**: the flower bed, visitors, moods, music, song names and the battery
 - **Reactions**: watching the pointer, being petted, grabbing the pointer, ducking out
-  of fullscreen apps, dropping in when he starts, his goodbye when you quit him
+  of fullscreen apps, dropping in when he starts, playing in Snowhush's weather, his
+  goodbye when you quit him
 - **Time and seasons**: night and morning hours, holiday hats, a birthday party, or
   pick a hat to wear all the time
 - **Reminders**: how often you'd like to be told to take a break, or drink some water
@@ -407,8 +405,8 @@ python3 tools/install_hooks.py --remove   # takes them out again
 The hooks are asynchronous, so they can't slow Claude Code down, and `clawd_hook.py`
 sends only event, tool and session names, plus the name of the session's folder for the
 status bubble (never the full path, your prompts, files or commands), over a local
-socket at `$XDG_RUNTIME_DIR/clawd-pet.sock`, or the named pipe `\\.\pipe\clawd-pet` on
-Windows. The settings dialog can install them too.
+socket at `$XDG_RUNTIME_DIR/clawd-pet.sock`, or the named pipe
+`\\.\pipe\clawd-pet-<your user name>` on Windows. The settings dialog can install them too.
 
 The socket also takes commands, handy for scripts and testing:
 
@@ -417,10 +415,10 @@ echo '{"cmd": "play", "action": "dance"}' | nc -U "$XDG_RUNTIME_DIR/clawd-pet.so
 echo '{"cmd": "play", "action": "dance"}' | socat - "UNIX-CONNECT:$XDG_RUNTIME_DIR/clawd-pet.sock"
 ```
 
-On Windows, write to the pipe from Python:
+On Windows, from Python in his folder:
 
 ```powershell
-'{"cmd": "play", "action": "dance"}' | python -c "import sys; open(r'\\.\pipe\clawd-pet','wb').write(sys.stdin.buffer.read())"
+python -c "import clawd_hook as h; s = h.connect(h.socket_path(), 1); s.sendall(b'{\"cmd\": \"play\", \"action\": \"dance\"}\n')"
 ```
 
 `status`, `restart` (he re-execs himself, which also picks up code changes) and
@@ -455,6 +453,15 @@ same way, on a mock desktop, so they only change when Clawd does.
 `tools/fetch_official.py` and `tools/trace_official.py` download the official Clawd
 GIFs and trace them into `sprites/clawd.json`.
 
+## Thanks
+
+- [duckop102](https://github.com/duckop102): Windows support from the source, the session
+  status bubble, a smoother grab of the pointer, and the banner
+- [hmAdil](https://github.com/hmAdil): the Windows desktop (windows, icons, wallpaper),
+  `Clawd.exe`, and the whole playtime: the flower bed, toys, visitors, moods, music,
+  focus sessions, his bed and his screen antics
+- [fugaiii](https://github.com/fugaiii), for asking for Snowhush
+
 ## License
 
 The code is [MIT](LICENSE): use it however you like. The artwork (the sprites, and the
@@ -462,5 +469,6 @@ GIFs in this README) is not: it's all rights reserved, and using it anywhere but
 itself needs my permission. [LICENSE-ASSETS.md](LICENSE-ASSETS.md) has the details.
 Clawd himself belongs to Anthropic.
 
-This fork doesn't change those terms. Please don't pass the artwork or a built copy of him
-around outside GitHub forks without Mel Boro's permission. Build your own instead.
+The playtime's art (`sprites/playthings.py`, and his bed in `sprites/extras.py`) was
+drawn by hmAdil: it's shared on the same terms, and permission to use it anywhere else
+is theirs to give.
