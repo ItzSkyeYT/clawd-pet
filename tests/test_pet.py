@@ -4498,3 +4498,55 @@ class OnWindowsItself(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MixedScales(unittest.TestCase):
+    """KWin reports in Wayland's logical pixels; through XWayland Qt lays screens
+    with different scales out its own way (this laptop at 1.2 beside a monitor at 1).
+    The feed takes each point and window over to Qt's layout, screen by screen."""
+
+    KWIN = [["eDP-1", 0, 387, 1600, 1000], ["HDMI-A-1", 1600, 0, 1920, 1080]]
+    QT = {"eDP-1": (0, 464, 1603, 1002), "HDMI-A-1": (1920, 0, 1923, 1082)}
+
+    def feed(self):
+        got = {"cursor": [], "windows": []}
+        feed = cp.DesktopFeed(lambda x, y: got["cursor"].append((x, y)), got["windows"].append,
+                              qt_screens=lambda: self.QT)
+        feed.Screens(json.dumps(self.KWIN))
+        return feed, got
+
+    def test_the_pointer_on_the_monitor(self):
+        feed, got = self.feed()
+        feed.Cursor("2829,551")                        # 1229 px into the monitor, in KWin's pixels
+        x, y = got["cursor"][-1]
+        self.assertAlmostEqual(x, 1920 + 1229 * 1923 / 1920, delta=1)
+        self.assertAlmostEqual(y, 551 * 1082 / 1080, delta=1)
+
+    def test_the_pointer_on_the_laptop(self):
+        feed, got = self.feed()
+        feed.Cursor("800,887")                         # the middle of the laptop's screen
+        x, y = got["cursor"][-1]
+        self.assertAlmostEqual(x, 800 * 1603 / 1600, delta=1)
+        self.assertAlmostEqual(y, 464 + 500 * 1002 / 1000, delta=1)
+
+    def test_windows_by_their_screen(self):
+        feed, got = self.feed()
+        feed.Windows(json.dumps([[1700, 100, 960, 540, 3, 0, 1, "HDMI-A-1", "w"],
+                                 [100, 487, 800, 500, 2, 0, 0, "eDP-1", "v"]]))
+        mon, lap = got["windows"][-1]
+        self.assertEqual(mon[7:], ["HDMI-A-1", "w"])
+        self.assertAlmostEqual(mon[0], 1920 + 100 * 1923 / 1920, delta=1)
+        self.assertAlmostEqual(mon[2], 960 * 1923 / 1920, delta=1)
+        self.assertAlmostEqual(lap[1], 464 + 100 * 1002 / 1000, delta=1)
+        self.assertEqual(mon[4:7], [3, 0, 1])
+
+    def test_without_a_layout_nothing_changes(self):
+        got = []
+        feed = cp.DesktopFeed(lambda x, y: got.append((x, y)), lambda rows: None, qt_screens=lambda: self.QT)
+        feed.Cursor("2829,551")                        # the GNOME extension sends no layout
+        self.assertEqual(got[-1], (2829, 551))
+
+    def test_the_kwin_script_sends_the_layout(self):
+        script = cp.kwin_desktop_script()
+        self.assertIn('"Screens"', script)
+        self.assertIn("screensChanged", script)

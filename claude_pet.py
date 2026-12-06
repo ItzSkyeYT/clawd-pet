@@ -1681,6 +1681,18 @@ workspace.windowRemoved.connect(function (w) {{ if (w === pet) pet = null; sendW
 workspace.windowActivated.connect(sendWindows);
 workspace.currentDesktopChanged.connect(sendWindows);
 workspace.cursorPosChanged.connect(sendCursor);
+// the screens as KWin lays them out: XWayland lays out screens with different scales its own way
+function sendScreens() {{
+    const out = workspace.screens.map(function (s) {{
+        const g = s.geometry;
+        return [String(s.name), g.x, g.y, g.width, g.height];
+    }});
+    callDBus(SERVICE, "/Pet", SERVICE, "Screens", JSON.stringify(out));
+}}
+for (const name of ["screensChanged", "virtualScreenGeometryChanged"]) {{
+    if (workspace[name]) workspace[name].connect(function () {{ sendScreens(); sendWindows(); }});
+}}
+sendScreens();
 sendCursor();
 sendWindows();
 """
@@ -1688,15 +1700,45 @@ sendWindows();
 
 @pyqtClassInfo("D-Bus Interface", DBUS_SERVICE)
 class DesktopFeed(QObject):
-    def __init__(self, on_cursor, on_windows):
+    """What the KWin script (or the GNOME extension) reports. KWin speaks
+    Wayland's logical pixels; he lives in XWayland's, through Qt, and when the
+    screens have different scales the two lay them out differently (a laptop at
+    1.2 beside a monitor at 1: the monitor starts 1600 px in for KWin, 1920 for
+    Qt). Told KWin's layout (`Screens`), the feed takes every point over to Qt's,
+    screen by screen; without it, points pass as they are."""
+
+    def __init__(self, on_cursor, on_windows, qt_screens=None):
         super().__init__()
         self._on_cursor, self._on_windows = on_cursor, on_windows
+        self._qt_screens = qt_screens or qt_screen_rects
+        self.screens = []                        # KWin's: [name, x, y, w, h]
+
+    def to_qt(self, x, y, name=None):
+        """(x, y) in Qt's pixels, and the scale (sx, sy) there, for a point in
+        KWin's on screen `name` (or whichever screen it's on)."""
+        kw = next((s for s in self.screens if s[0] == name), None) if name else None
+        if kw is None:
+            kw = next((s for s in self.screens if s[1] <= x < s[1] + s[3] and s[2] <= y < s[2] + s[4]), None)
+        qt = self._qt_screens().get(kw[0]) if kw else None
+        if not qt or kw[3] <= 0 or kw[4] <= 0:
+            return x, y, 1.0, 1.0
+        sx, sy = qt[2] / kw[3], qt[3] / kw[4]
+        return qt[0] + (x - kw[1]) * sx, qt[1] + (y - kw[2]) * sy, sx, sy
+
+    @pyqtSlot(str)
+    def Screens(self, data):                     # noqa: N802 (D-Bus method name)
+        try:
+            screens = json.loads(data)
+            self.screens = [[str(s[0])] + [float(v) for v in s[1:5]] for s in screens]
+        except (ValueError, TypeError, IndexError):
+            self.screens = []
 
     @pyqtSlot(str)
     def Cursor(self, pos):                       # noqa: N802 (D-Bus method name)
         try:
             x, y = pos.split(",")
-            self._on_cursor(int(float(x)), int(float(y)))
+            x, y, _, _ = self.to_qt(float(x), float(y))
+            self._on_cursor(int(round(x)), int(round(y)))
         except ValueError:
             pass
 
@@ -1706,8 +1748,27 @@ class DesktopFeed(QObject):
             rows = json.loads(data)
         except ValueError:
             return
-        if isinstance(rows, list):
-            self._on_windows(rows)
+        if not isinstance(rows, list):
+            return
+        if self.screens:
+            out = []
+            for r in rows:
+                try:
+                    x, y, sx, sy = self.to_qt(float(r[0]), float(r[1]), r[7] if len(r) > 7 else None)
+                    out.append([round(x), round(y), round(r[2] * sx), round(r[3] * sy)] + list(r[4:]))
+                except (TypeError, ValueError, IndexError):
+                    out.append(r)
+            rows = out
+        self._on_windows(rows)
+
+
+def qt_screen_rects():
+    """Qt's screens by name: (x, y, w, h) in his pixels."""
+    out = {}
+    for sc in QGuiApplication.screens():
+        g = sc.geometry()
+        out[sc.name()] = (g.x(), g.y(), g.width(), g.height())
+    return out
 
 
 def start_dbus_feed(on_cursor, on_windows):
