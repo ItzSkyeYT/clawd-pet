@@ -7,6 +7,8 @@ stays in memory, never saved or sent anywhere.
 """
 
 import os
+import shutil
+import subprocess
 
 SUPPLIES = "/sys/class/power_supply"
 MPRIS = "org.mpris.MediaPlayer2."
@@ -128,3 +130,60 @@ class NowPlaying:
         playing = [p for _, p in sorted(self._answers.items()) if p.get("PlaybackStatus") == "Playing"]
         self.playing = bool(playing)
         self.latest = song(playing[0].get("Metadata")) if playing else None
+
+
+# ── Desktop weather (Snowhush) ──────────────────────────────────────
+
+NOTIFICATION = "_NET_WM_WINDOW_TYPE_NOTIFICATION"
+SNOWHUSH_KINDS = ("snow", "leaves", "rain", "blossom")     # by the number its settings keep them under
+
+
+def platform_name():
+    from PyQt6.QtGui import QGuiApplication
+    return QGuiApplication.platformName()
+
+
+def pass_snow(widget):
+    """Mark one of his see-through windows (on X11) as a notification, before
+    it's first shown. Desktop weather such as Snowhush settles on normal,
+    dialog and utility windows, and Qt's tool windows are utility ones: on his
+    it piled up in mid-air, on the top of his box. True if it was marked."""
+    if platform_name() != "xcb" or not shutil.which("xprop"):
+        return False
+    try:
+        subprocess.run(["xprop", "-id", str(int(widget.winId())), "-f", "_NET_WM_WINDOW_TYPE", "32a",
+                        "-set", "_NET_WM_WINDOW_TYPE", NOTIFICATION], timeout=2, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
+def snowhush_running(proc="/proc"):
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return False
+    return any(_read(os.path.join(proc, pid), "comm").lower() == "snowhush" for pid in pids)
+
+
+def snowhush_weather(proc="/proc", config=None):
+    """What Snowhush is letting fall, as a set ("snow", "leaves", "rain",
+    "blossom": two when it mixes them), or None when it isn't running. From
+    its own settings file, read only."""
+    if not snowhush_running(proc):
+        return None
+    config = config or os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    values = {}
+    try:
+        with open(os.path.join(config, "snowhush", "settings")) as f:
+            for line in f:
+                key, _, value = line.partition("=")
+                if value.strip().isdigit():
+                    values[key.strip()] = int(value)
+    except OSError:
+        pass
+    kind = lambda n: SNOWHUSH_KINDS[n] if 0 <= n < len(SNOWHUSH_KINDS) else "snow"
+    if values.get("mixed"):
+        return {kind(values.get("mix0", 0)), kind(values.get("mix1", 0))}
+    return {kind(values.get("mode", 0))}

@@ -715,3 +715,145 @@ class OnLinux(unittest.TestCase):
             pet.fun.close()
             pet.timer.stop()
             pet.deleteLater()
+
+
+class Snowhush(unittest.TestCase):
+    """Issue #2: desktop weather (Snowhush) settles on normal, dialog and utility
+    windows, and Qt's tool windows are utility ones: his see-through windows are
+    marked as notifications instead, so it falls past them. And he plays in it."""
+
+    def proc(self, running=True, mode=0, mixed=False, mix=(0, 2)):
+        import os, tempfile
+        root = tempfile.mkdtemp()
+        for pid, comm in (("1", "systemd"), ("77", "snowhush" if running else "kwin_wayland")):
+            os.makedirs(os.path.join(root, "proc", pid))
+            with open(os.path.join(root, "proc", pid, "comm"), "w") as f:
+                f.write(comm + "\n")
+        os.makedirs(os.path.join(root, "config", "snowhush"))
+        with open(os.path.join(root, "config", "snowhush", "settings"), "w") as f:
+            f.write(f"intensity=50\nmode={mode}\nmixed={int(mixed)}\nmix0={mix[0]}\nmix1={mix[1]}\n")
+        return os.path.join(root, "proc"), os.path.join(root, "config")
+
+    def test_what_snowhush_is_letting_fall(self):
+        import linux_desktop as ld
+        self.assertEqual(ld.snowhush_weather(*self.proc(mode=0)), {"snow"})
+        self.assertEqual(ld.snowhush_weather(*self.proc(mode=1)), {"leaves"})
+        self.assertEqual(ld.snowhush_weather(*self.proc(mode=2)), {"rain"})
+        self.assertEqual(ld.snowhush_weather(*self.proc(mode=3)), {"blossom"})
+        self.assertEqual(ld.snowhush_weather(*self.proc(mixed=True, mix=(0, 3))), {"snow", "blossom"})
+        self.assertIsNone(ld.snowhush_weather(*self.proc(running=False)))   # not running: no weather
+        proc, config = self.proc()
+        import os
+        os.remove(os.path.join(config, "snowhush", "settings"))
+        self.assertEqual(ld.snowhush_weather(proc, config), {"snow"})   # never set up: its first default
+
+    def test_his_windows_let_it_fall_past(self):
+        import linux_desktop as ld
+        marked = []
+        real = ld.pass_snow
+        ld.pass_snow = lambda w: marked.append(type(w).__name__) or True
+        try:
+            pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+            cp.Prop()
+            cp.StatusBubble()
+            pt.Thing()
+            pt.Bubble()
+        finally:
+            ld.pass_snow = real
+        for kind in ("ClawdPet", "Prop", "StatusBubble", "Thing", "Bubble"):
+            self.assertIn(kind, marked)
+        pet.timer.stop()
+        pet.deleteLater()
+
+    def test_marking_needs_x11_and_is_one_xprop_call(self):
+        import linux_desktop as ld
+        from PyQt6.QtWidgets import QWidget
+        calls = []
+        real_run, real_platform = ld.subprocess.run, ld.platform_name
+        ld.subprocess.run = lambda cmd, **kw: calls.append(cmd)
+        try:
+            ld.platform_name = lambda: "offscreen"
+            self.assertFalse(ld.pass_snow(QWidget()))          # not X11: nothing to mark, nothing run
+            self.assertEqual(calls, [])
+            ld.platform_name = lambda: "xcb"
+            w = QWidget()
+            if ld.shutil.which("xprop"):
+                self.assertTrue(ld.pass_snow(w))
+                self.assertEqual(calls[0][0], "xprop")
+                self.assertEqual(calls[0][-2:], ["_NET_WM_WINDOW_TYPE", "_NET_WM_WINDOW_TYPE_NOTIFICATION"])
+        finally:
+            ld.subprocess.run, ld.platform_name = real_run, real_platform
+
+    def test_his_kwin_script_still_finds_his_drop_target_by_name(self):
+        script = cp.kwin_desktop_script()
+        self.assertIn('"Clawd drop target"', script)
+
+
+class PlayingInTheWeather(unittest.TestCase):
+    """While Snowhush runs, he catches what falls on his tongue, and shakes it off
+    his head when it piles up there."""
+
+    def setUp(self):
+        random.seed(4)
+        self.pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        self.pet.show()
+
+    def tearDown(self):
+        self.pet.timer.stop()
+        self.pet.deleteLater()
+
+    def watch(self, action, ms=15_000):
+        frames, kinds, layers = [], set(), set()
+        self.pet.play(action)
+        for _ in range(int(ms / 16)):
+            self.pet.advance(16)
+            frames.append(self.pet.frame[1])
+            kinds |= {q["kind"] for q in self.pet.particles}
+            layers |= set(self.pet.layers)
+            if self.pet.action != action:
+                break
+        return frames, kinds, layers
+
+    def test_only_while_it_falls(self):
+        self.pet.weather = None
+        picks = {self.pet._pick_action() for _ in range(400)}
+        self.assertFalse(picks & {"catch_weather", "shake_weather"})
+        self.pet.weather = {"snow"}
+        self.pet.prefs["activity"] = "lively"
+        picks = {self.pet._pick_action() for _ in range(600)}
+        self.assertTrue(picks & {"catch_weather", "shake_weather"}, picks)
+
+    def test_he_catches_flakes_on_his_tongue(self):
+        self.pet.weather = {"snow"}
+        frames, kinds, layers = self.watch("catch_weather")
+        self.assertIn("catch", frames)                       # head back, mouth open
+        self.assertIn("flake", kinds)
+        self.assertNotEqual(self.pet.action, "catch_weather")
+
+    def test_rain_leaves_and_petals_too(self):
+        for weather, kind in (({"rain"}, "drop"), ({"leaves"}, "leaf"), ({"blossom"}, "petal")):
+            self.pet.weather = weather
+            frames, kinds, layers = self.watch("catch_weather")
+            self.assertIn(kind, kinds, weather)
+
+    def test_it_piles_on_his_head_and_he_shakes_it_off(self):
+        self.pet.weather = {"snow"}
+        frames, kinds, layers = self.watch("shake_weather")
+        self.assertTrue({"pile_snow_0", "pile_snow_2"} <= layers, layers)   # it builds up...
+        self.assertIn("flake", kinds)                                       # ...and flies off
+        self.assertEqual(self.pet.layers, {})
+
+    def test_on_top_of_his_hat(self):
+        self.pet.weather = {"snow"}
+        self.pet.prefs["hat"] = "santa_hat"
+        self.pet.settle_hat()
+        self.pet.play("shake_weather")
+        self.assertTrue(run_ms(self.pet, 6000, until=lambda: "pile_snow_2" in self.pet.layers))
+        _, hat = self.pet._hat_image()
+        pile = self.pet._prop_rect(self.pet.sp.props["pile_snow_2"], *self.pet.layers["pile_snow_2"])
+        self.assertLessEqual(pile.bottom(), hat.top() + 2 * self.pet.scale)    # sitting on the hat's tip
+
+    def test_play_has_them_whatever_the_weather(self):
+        self.pet.weather = None
+        frames, kinds, layers = self.watch("catch_weather")
+        self.assertIn("flake", kinds)                        # snow, when nothing's falling

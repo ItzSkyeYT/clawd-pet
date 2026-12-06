@@ -12,6 +12,7 @@ the pet and holds what he does with them. Nothing here happens on its own until
 Playtime.start() (the app calls it; a bare pet in a test stays as upstream).
 """
 
+import linux_desktop as lds
 import json
 import math
 import random
@@ -261,6 +262,7 @@ class Thing(QWidget):
         super().__init__(None, flags)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        lds.pass_snow(self)  # desktop weather falls past it, not onto its box
         self.click, self.drag, self.dropped = click, drag, dropped
         self.cells, self.scale, self.held = None, 1, False
         self._press = None
@@ -331,6 +333,7 @@ class Bubble(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        lds.pass_snow(self)  # desktop weather falls past it, not onto its box
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.text, self.left = "", 0.0
         self.words = QFont("Segoe UI", 9, QFont.Weight.DemiBold)

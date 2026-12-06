@@ -122,6 +122,7 @@ LABELS = {
     "remind_break": "Reminder: take a break", "remind_water": "Reminder: drink some water",
     "grab": "Grab the pointer",
     "entrance": "Drop in (as when he starts)",
+    "catch_weather": "Catch what's falling (with Snowhush)", "shake_weather": "Shake it off his head",
     "farewell": "Say goodbye (as when you quit him)",
 }
 ON_A_WINDOW = ["walk", "wave", "jump", "jump_happy", "dance", "laptop", "sparkler", "sleep", "yawn"]
@@ -136,7 +137,8 @@ CLAUDE_PREVIEWS = ["work", "attention", "celebrate"]
 TIME_SCENES = ["yawn", "morning", "coffee", "birthday", "remind_break", "remind_water"]
 POINTER_SCENES = ["grab"]
 COMING_AND_GOING = ["entrance", "farewell"]   # previews: he drops in again; he comes back
-PLAYABLE = set(ACTIONS + AROUND_THE_DESKTOP + CLAUDE_PREVIEWS + TIME_SCENES + POINTER_SCENES + COMING_AND_GOING
+WEATHER_SCENES = ["catch_weather", "shake_weather"]   # on his own only while Snowhush lets something fall
+PLAYABLE = set(ACTIONS + AROUND_THE_DESKTOP + CLAUDE_PREVIEWS + TIME_SCENES + POINTER_SCENES + COMING_AND_GOING + WEATHER_SCENES
                + ["idle", "climb_window", "climb_down"]       # those two: either way, at random
                + playtime.SCENES)
 LABELS.update(playtime.LABELS)
@@ -160,6 +162,7 @@ PREF_DEFAULTS = {
     "duck": True,             # drops out of sight for fullscreen windows
     "entrance": True,         # started afresh, he skydives in and lands under a parachute
     "farewell": True,         # quit from his menu: a wail, then he crumbles to dust
+    "weather": True,          # plays in desktop weather (Snowhush): catches it, shakes it off
     "day_cycle": True,        # yawns and naps at night, coffee in the morning
     "night_from": 22 * 60,    # minutes after midnight: night starts...
     "night_to": 6 * 60,       # ...and ends (and the morning begins)...
@@ -230,6 +233,9 @@ SHADE = (191, 105, 77)        # his shaded side in the official art, #bf694d
 MOUTH = (88, 26, 20)          # the rim of his mouth when he wails: dark maroon, as on that emoji...
 TONGUE = (128, 62, 40)        # ...and his tongue, a darker, browner shade of himself
 ASH = (46, 30, 26)            # what he turns to when he goes
+SNOW, SNOW_SHADE = (244, 248, 252), (198, 212, 228)
+LEAF, LEAF_DARK = (214, 122, 48), (158, 72, 38)
+PETAL, PETAL_DARK = (246, 186, 205), (224, 140, 168)
 IVORY = (250, 249, 245)
 BLUE = (106, 155, 204)        # Claude Code's own "professional blue"
 PINK = (232, 91, 106)
@@ -285,7 +291,28 @@ GLYPHS = {
     "dust_0": (["#"], {"#": ASH}),
     "dust_1": (["#"], {"#": (84, 52, 42)}),
     "dust_2": (["##"], {"#": ASH}),
+    # desktop weather (Snowhush): what he catches on his tongue
+    "flake": ([".#.", "#s#", ".#."], {"#": SNOW, "s": SNOW_SHADE}),
+    "leaf": ([".#", "#d"], {"#": LEAF, "d": LEAF_DARK}),
+    "petal": (["##", ".d"], {"#": PETAL, "d": PETAL_DARK}),
 }
+# ...and what piles up on his head (or his hat), deeper and deeper, until he shakes it off
+PILES = {
+    "snow": ({"#": SNOW, "s": SNOW_SHADE}, [
+        ["..##########.."],
+        ["....######....", "..##########..", ".s##########s."],
+        [".....####.....", "...########...", "..##########..", ".s##########s."]]),
+    "leaves": ({"#": LEAF, "d": LEAF_DARK, "p": PETAL_DARK}, [
+        ["....#d..d#...."],
+        [".....#d.......", "..d#..#d.d#..."],
+        ["......d#......", "...#d..#d.....", "..d#.d#..#d#..", ".#d..#d#d..d#."]]),
+    "blossom": ({"#": PETAL, "d": PETAL_DARK}, [
+        ["...#d....#d..."],
+        [".....#d.......", "..#d..#d.#d..."],
+        ["......#d......", "...#d.#d.#d...", "..#d.#d#d.#d.."]]),
+}
+WEATHER_SPECK = {"snow": "flake", "rain": "drop", "leaves": "leaf", "blossom": "petal"}
+
 # Props he holds or wears, positioned in sprite pixels from the idle pose's top-left.
 PROPS = {
     "glasses": (["########..########",      # a pixel wider than his head each side
@@ -329,6 +356,7 @@ ROPE_THROW_MS = 420           # the grappling hook's flight up onto a window's t
 RAPPEL_DROP = 10              # cells he slides down the rope between brakes
 ENTRANCE_FLOAT = 70           # arriving: the cord's pulled this many cells above where he'll land...
 ENTRANCE_DIVE = 1.1           # ...after a skydive of about this long (s) from above the screen's top
+WEATHER_EVERY = 10_000        # ms between looks at what desktop weather is falling
 WAIL_MS = 620                 # quitting: how long he wails before he starts to go
 CRUMBLE_STEPS = 22            # ...the frames of his darkening and crumbling to dust...
 CRUMBLE_MS = 50               # ...and how long each shows
@@ -608,6 +636,11 @@ def pose_rows(idle, kind):
     elif kind == "back":
         # turned round: from behind he's his silhouette, no eyes
         clear_eyes()
+    elif kind == "catch":
+        # watching what's falling onto him: eyes up a row (no mouth: he has none)
+        clear_eyes()
+        for ex, ey in EYES:
+            g[ey - 1][ex] = g[ey - 1][ex + 1] = g[ey][ex] = g[ey][ex + 1] = ink
     elif kind == "sad":
         # eyes slanting down at the outer corners, a little lower
         clear_eyes()
@@ -919,7 +952,7 @@ class Sprites:
         idle = [r[hx:hx + self.iw] for r in jump["frames"][0]["rows"][hy:hy + self.ih]]
         self.poses = {k: grid_image(pose_rows(idle, k), palette)
                       for k in ("idle", "blink", "look_l", "look_r", "happy",
-                                "read", "read_l", "read_r", "surprised", "sad", "back")}
+                                "read", "read_l", "read_r", "surprised", "sad", "back", "catch")}
         # looking down (over the taskbar): the eyes three cells lower
         skin, eye = idle[0][4], idle[EYES[0][1]][EYES[0][0]]
         down = [list(r) for r in idle]
@@ -972,6 +1005,9 @@ class Sprites:
             "frames": [{"ms": 350, "rows": hang_rows(idle)}]}, palette)
         self.glyphs = {k: grid_image(rows, pal) for k, (rows, pal) in GLYPHS.items()}
         self.props = {k: grid_image(rows, pal) for k, (rows, pal) in PROPS.items()}
+        for kind, (pal, stages) in PILES.items():
+            for i, rows in enumerate(stages):
+                self.props[f"pile_{kind}_{i}"] = grid_image(rows, pal)
         self.props["cloud"], self.cloud_at = cloud_platform(data, palette)
         self.pose_head = head_of(idle, {idle[0][4]})
         # Hats and seasonal props from sprites/extras.py
@@ -1632,7 +1668,7 @@ function watch(w) {{
 function tuck(w) {{
     // his drop target is a managed window (the only kind KWin hands drags to):
     // keep it off the taskbar, the pager and Alt+Tab
-    if (String(w.resourceClass) === "clawd-pet" && w.notification) {{
+    if (String(w.resourceClass) === "clawd-pet" && w.notification && String(w.caption) === "Clawd drop target") {{
         w.skipTaskbar = true;
         w.skipPager = true;
         w.skipSwitcher = true;
@@ -2327,6 +2363,7 @@ class Prop(QWidget):
         self.image = None
         self.reveal = 1.0
         self.from_top = False
+        linux_desktop.pass_snow(self)
 
     def paintEvent(self, _event):
         if self.image is None:
@@ -2396,6 +2433,7 @@ class StatusBubble(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.lines, self.phase, self.scale = (), 0, 0
+        linux_desktop.pass_snow(self)
 
     def set_lines(self, lines, phase, scale):
         relayout = lines != self.lines or scale != self.scale
@@ -2554,6 +2592,7 @@ class ClawdPet(playtime.PlayScenes, QWidget):
                             | Qt.WindowType.X11BypassWindowManagerHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        linux_desktop.pass_snow(self)          # desktop weather falls past his see-through box
         self.setMouseTracking(True)            # hovering over him counts as the pointer being near
         self.setAcceptDrops(True)              # drop a folder on him: a Claude Code session there
         self.prefs = Prefs(settings)
@@ -2628,6 +2667,9 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         self.rope = Prop()                     # the grappling hook's rope, down a window's side
         self._rope_key = None
         self.climb_styles = dict(CLIMB_STYLES)
+        self.weather = None                    # what desktop weather is falling ({"snow"}...), or None
+        self.weather_source = None             # asked every WEATHER_EVERY ms (linux_desktop.snowhush_weather)
+        self._weather_checked = -1e12
         self._leaving = False                  # quitting: his goodbye is playing, then the app goes
         self._crumbled = None                  # the last crumbling animation built (see _crumble)
         self._crumbles = 0
@@ -3061,6 +3103,9 @@ class ClawdPet(playtime.PlayScenes, QWidget):
             weights["yawn"] = max(weights.get("yawn", 0), 3)
             if self._window_under() is None:
                 weights["coffee"] = 3
+        if self.weather and self.prefs["weather"]:     # Snowhush is letting something fall: play in it
+            weights["catch_weather"] = 6
+            weights["shake_weather"] = 4
         if self.fun.live:                # the garden, toys, music and his mood
             weights = self.fun.adjust(weights)
         weights = {k: v for k, v in weights.items() if v > 0 and (k not in off or k in ("hop_down", "climb_down"))}
@@ -3172,6 +3217,12 @@ class ClawdPet(playtime.PlayScenes, QWidget):
             p = QCursor.pos()
             if self.cursor is None or (p.x(), p.y()) != self.cursor[:2]:
                 self.cursor_moved(p.x(), p.y())
+        if self.weather_source is not None and self.now - self._weather_checked >= WEATHER_EVERY:
+            self._weather_checked = self.now
+            try:
+                self.weather = self.weather_source()
+            except OSError:
+                self.weather = None
         if self.now - self._remind_checked >= 1000:
             self._remind_checked = self.now
             self._maybe_remind()
@@ -6944,6 +6995,108 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         self._press = None
         e.accept()
 
+    # ── Desktop weather (Snowhush) ────────────────────────────────
+
+    def _falling(self):
+        """What Snowhush is letting fall (one of the two, when it mixes them); snow when nothing is."""
+        return random.choice(sorted(self.weather)) if self.weather else "snow"
+
+    def _head_top(self):
+        """Where things land on him, in cells from his idle box: the middle and
+        the top of his head, or of his hat if he's wearing one."""
+        hat = self._hat_image()
+        if hat is None:
+            return self.iw / 2, 0.0, False
+        r, s = hat[1], self.scale
+        return (r.x() + r.width() / 2 - self.home_px.x()) / s, (r.y() - self.home_px.y()) / s, True
+
+    def _fall_onto(self, speck, x, y, secs, sway=True):
+        """One of his own specks of weather, from the top of his window down onto (x, y), in `secs`."""
+        top = -self.home_px.y() / self.scale + 1
+        x0 = x + random.uniform(-6, 6)
+        g = self.sp.glyphs[speck]
+        x, y = x - g.width() / 2, y - g.height() / 2
+        w = 2.6 if sway else 0.0
+        phase = -w * secs                                 # the sway's back in the middle as it lands
+        self._emit(speck, x0, top, vx=(x - x0) / secs, vy=(y - top) / secs, life=secs * 1000,
+                   wave=(1.2 if sway else 0.0, 0.0, w, phase) if sway else None)
+
+    def _act_catch_weather(self):
+        """Eyes up, he catches what Snowhush is letting fall on the top of his
+        head: flakes, raindrops, leaves or petals (his own, drifting down to him;
+        one gets past). A happy ^ ^ for each, and a happy face at the end."""
+        kind = self._falling()
+        speck = WEATHER_SPECK[kind]
+        rain = kind == "rain"
+        self.pose("idle")
+        yield 300
+        self.pose("catch")
+        yield 350
+        landings, t = [], 0
+        for k in range(5):
+            secs = random.uniform(0.45, 0.6) if rain else random.uniform(1.3, 1.8)
+            if k == 2:                                    # one drifts past him
+                self._fall_onto(speck, 11.5 + random.choice((-9, 9)), self.ih + 1, secs * 1.3, not rain)
+            else:
+                self._fall_onto(speck, 11.5, -1, secs, not rain)
+                landings.append(t + secs * 1000)
+            gap = 280 if rain else 650
+            t += gap
+            gulp_at = [l - t + gap for l in landings]
+            waited = 0
+            while waited < gap:
+                yield TICK_MS
+                waited += TICK_MS
+                if any(0 < at <= waited and at > waited - TICK_MS for at in gulp_at):
+                    self.pose("happy")                    # got one
+                elif self.frame == ("pose", "happy", False):
+                    self.pose("catch")
+        waited, last = 0, max(landings) - t + 200
+        while waited < last:
+            yield TICK_MS
+            waited += TICK_MS
+            if any(waited - TICK_MS < l - t <= waited for l in landings):
+                self.pose("happy")
+            elif self.frame == ("pose", "happy", False):
+                self.pose("catch")
+        self.pose("happy")
+        yield 800
+
+    def _act_shake_weather(self):
+        """What's falling piles up on his head (or his hat), deeper and deeper,
+        until he notices, looks up, and shakes it all off with a shiver. Rain
+        doesn't pile: it runs off, and he shakes like a dog."""
+        kind = self._falling()
+        speck = WEATHER_SPECK[kind]
+        self.pose("idle")
+        yield 200
+        for stage in range(3):
+            cx, top, hat = self._head_top()
+            for _ in range(3 if kind == "rain" else 2):
+                self._fall_onto(speck, cx + random.uniform(-4, 4), top, random.uniform(0.6, 0.9), kind != "rain")
+            yield 950
+            if kind in PILES:
+                name = f"pile_{kind}_{stage}"
+                img = self.sp.props[name]
+                self.layers = {name: (cx - img.width() / 2, top - img.height() + (1 if hat else 0))}
+        self.pose("surprised")                            # hm? up there?
+        yield 600
+        cx, top, _ = self._head_top()
+        self.layers = {}
+        s = self.scale
+        x0, shake = self.x, max(1, s // 2)
+        for k in range(18):                               # brrr
+            self.x = x0 + (shake if k % 2 else -shake)
+            self.pose("blink" if k % 6 < 4 else "idle")
+            if k % 3 == 0:
+                for side in (-1, 1):
+                    self._emit(speck, cx + side * random.uniform(2, 6), top + random.uniform(0, 2),
+                               vx=side * random.uniform(8, 16), vy=-random.uniform(6, 12), g=45, life=750)
+            yield 45
+        self.x = x0
+        self.pose("happy")
+        yield 700
+
     def arrive(self):
         """Just started (afresh, not by Restart): in from above the screen, see
         _act_entrance. False, and he's simply there, if that's switched off, in
@@ -7244,7 +7397,7 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         self.fun.menus(m, StayOpenMenu)
         play = StayOpenMenu("Play", m)        # stays up: try one thing after another
         m.addMenu(play)
-        for group in (ACTIONS, AROUND_THE_DESKTOP, POINTER_SCENES, TIME_SCENES, CLAUDE_PREVIEWS, COMING_AND_GOING):
+        for group in (ACTIONS, AROUND_THE_DESKTOP, POINTER_SCENES, TIME_SCENES, WEATHER_SCENES, CLAUDE_PREVIEWS, COMING_AND_GOING):
             if play.actions():
                 play.addSeparator()
             for key in group:
@@ -7393,6 +7546,7 @@ class SettingsDialog(QDialog):
                                           "(shake it to get him off)"))
         lay.addWidget(self._check("duck", "Duck out of sight while something is fullscreen"))
         lay.addWidget(self._check("entrance", "Drop in by parachute when he starts"))
+        lay.addWidget(self._check("weather", "Play in desktop weather from Snowhush: catch it, shake it off"))
         lay.addWidget(self._check("farewell", "A proper goodbye when you quit him: a wail, then he crumbles to dust"))
         root.addWidget(box)
 
@@ -7614,6 +7768,7 @@ def main():
     elif sys.platform.startswith("linux"):       # the kernel's battery, and the players' own word
         players = linux_desktop.NowPlaying()
         pet.fun.start(power=linux_desktop.power_status, media=players if players.available() else None)
+        pet.weather_source = linux_desktop.snowhush_weather      # Snowhush's snow, leaves, rain or petals
     else:
         pet.fun.start()
     # quit cleanly (and remember where he was) on Ctrl+C or kill
