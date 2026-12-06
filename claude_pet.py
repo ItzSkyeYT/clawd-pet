@@ -59,6 +59,7 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialo
 
 import clawd_hook
 import playtime
+import linux_desktop
 import win_desktop
 import win_media
 
@@ -7610,6 +7611,9 @@ def main():
             pet.fun.raiser = pet.polled_feed.desktop.keep_on_top
         names = win_media.NowPlaying() if win_media.NowPlaying.available() else None
         pet.fun.start(power=win_desktop.power_status, meter=win_desktop.AudioMeter(), media=names)
+    elif sys.platform.startswith("linux"):       # the kernel's battery, and the players' own word
+        players = linux_desktop.NowPlaying()
+        pet.fun.start(power=linux_desktop.power_status, media=players if players.available() else None)
     else:
         pet.fun.start()
     # quit cleanly (and remember where he was) on Ctrl+C or kill

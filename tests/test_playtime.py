@@ -653,3 +653,65 @@ class DesktopBroughtForward(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OnLinux(unittest.TestCase):
+    """The battery from the kernel, and music from the players' own word (MPRIS),
+    since there's no speaker level to read there."""
+
+    def supplies(self, **kinds):
+        import tempfile, os
+        root = tempfile.mkdtemp()
+        for name, files in kinds.items():
+            os.makedirs(os.path.join(root, name))
+            for key, value in files.items():
+                with open(os.path.join(root, name, key), "w") as f:
+                    f.write(value + "\n")
+        return root
+
+    def test_the_battery_is_the_computers_own(self):
+        import linux_desktop as ld
+        root = self.supplies(
+            AC0={"type": "Mains", "online": "0"},
+            BAT0={"type": "Battery", "capacity": "15", "status": "Discharging"},
+            pen={"type": "Battery", "scope": "Device", "capacity": "0", "status": "Unknown"},
+            mouse={"type": "Battery", "scope": "Device", "capacity": "75", "status": "Discharging"},
+        )
+        self.assertEqual(ld.power_status(root), (False, 15))           # not the pen's 0, nor the mouse's 75
+        root = self.supplies(AC0={"type": "Mains", "online": "1"}, BAT0={"type": "Battery", "capacity": "97"})
+        self.assertEqual(ld.power_status(root), (True, 97))
+        root = self.supplies(BAT0={"type": "Battery", "capacity": "50", "status": "Charging"})   # no charger listed
+        self.assertEqual(ld.power_status(root), (True, 50))
+        self.assertEqual(ld.power_status(self.supplies()), (True, None))   # a desktop: no battery at all
+        self.assertEqual(ld.power_status("/nowhere"), (True, None))
+
+    def test_a_songs_name_from_its_metadata(self):
+        import linux_desktop as ld
+        self.assertEqual(ld.song({"xesam:title": "Clair de lune", "xesam:artist": ["Debussy"]}),
+                         ("Clair de lune", "Debussy"))
+        self.assertEqual(ld.song({"xesam:title": "Duet", "xesam:artist": ["A", "B"]}), ("Duet", "A, B"))
+        self.assertEqual(ld.song({"xesam:title": "Untitled"}), ("Untitled", ""))
+        self.assertIsNone(ld.song({"xesam:artist": ["Nobody"]}))
+        self.assertIsNone(ld.song(None))
+
+    def test_a_player_saying_its_playing_is_music(self):
+        pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        try:
+            player = Player()
+            player.playing, player.polls = True, 0
+
+            def poll():
+                player.polls += 1
+            player.poll = poll
+            pet.fun.start(media=player)                # no meter: nothing to measure the level with
+            self.assertTrue(run_ms(pet, 20_000, until=lambda: pet.fun.music))
+            self.assertGreater(player.polls, 0)
+            self.assertLess(player.polls, 20_000 / 1000)    # asked now and then, not every tick
+            beats = sum(bool(pet.fun.listen(100)) for _ in range(30))   # 3 s with no level to read:
+            self.assertIn(beats, range(5, 8))                          # the steady pulse, about twice a second
+            player.playing = False
+            self.assertTrue(run_ms(pet, 20_000, until=lambda: not pet.fun.music))
+        finally:
+            pet.fun.close()
+            pet.timer.stop()
+            pet.deleteLater()

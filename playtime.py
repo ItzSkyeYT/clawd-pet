@@ -86,6 +86,8 @@ MUSIC_STYLES = {  # what he does while something plays
     "dance": "Always dance",
 }
 FOCUS_MINUTES = (10, 25, 50)
+TOLD_LEVEL = 0.3  # a player says it's playing, but there's no level to read (Linux): this
+ASK_PLAYERS = 2000  # ms between asking the players, there
 LABELS = {
     "garden": "Look after the flowers",
     "gift": "Bring me a flower",
@@ -423,7 +425,8 @@ class Playtime(QObject):
         self.rain_left = 0.0
         self.low_battery, self.on_ac, self.charged = False, None, False
         self.ear = mu.Ear()
-        self.media = None  # asks Windows the song's name
+        self.media = None  # asks Windows (or, on Linux, the players) the song's name
+        self._ask_in = 0.0
         self.song, self.songs_heard, self.music_for = None, 0, 0
         self.last_music = None
         self.disco_left = self.disco_t = 0.0
@@ -1105,6 +1108,18 @@ class Playtime(QObject):
             8000,
         )
 
+    def told_level(self, ms):
+        """Where the level can't be read but the players say whether they're
+        playing (Linux, over MPRIS): music at a middling level, or none. They're
+        asked every ASK_PLAYERS ms; None where there's nobody to ask."""
+        if self.media is None or not hasattr(self.media, "playing"):
+            return None
+        self._ask_in -= ms
+        if self._ask_in <= 0:
+            self._ask_in = ASK_PLAYERS
+            self.media.poll()
+        return TOLD_LEVEL if self.media.playing else 0.0
+
     def level(self):
         """How loud it is this instant, or None if that can't be told."""
         if self.meter is None:
@@ -1145,6 +1160,8 @@ class Playtime(QObject):
         if self._due["sound"] <= 0:
             self._due["sound"] = 500
             level = self.level() if self.pet.prefs["music"] else None
+            if level is None and self.pet.prefs["music"]:
+                level = self.told_level(500)
             self.hear(level or 0.0)
             if self.pet.action not in ("groove", "study", "band", "disco"):
                 self.ear.feed(level or 0.0, 0.5)  # (those listen for themselves)
