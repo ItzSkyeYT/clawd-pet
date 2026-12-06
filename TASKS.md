@@ -25,11 +25,16 @@
       confetti, Halloween bats
 - [x] Water and break reminders, acknowledged with a click; they stay up until Done, on
       screen, and he takes the ladder to the screen you're working on
-- [x] Grabs the pointer and dangles from it; spin him round it
+- [x] Grabs the pointer and dangles from it; spin him round it; press the wheel to make
+      him let go (Windows)
 - [x] Climbs window sides, jumps between windows, floats down under an umbrella or a
       parachute (skydiving first from high up)
 - [x] Startled by a new wallpaper; a birthday party with a cake, balloons and a banner
 - [x] Tests (`python -m unittest discover -s tests -v`)
+- [x] Runs on Windows: hooks over a named pipe, one Clawd at a time, tests and media tools
+- [x] A status bubble over his head listing Claude Code's sessions (working, waiting, done)
+- [x] Follows a polled pointer every frame while dangling (no lag behind it on Windows)
+- [x] Start at login on Windows (a Startup folder shortcut, no console window)
 
 ## Possible Improvements
 - [ ] Sparkler or a small flourish for subagents

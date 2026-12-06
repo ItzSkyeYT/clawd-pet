@@ -46,11 +46,11 @@ if (sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY")
     os.environ["QT_QPA_PLATFORM"] = "xcb"
     _FORCED_XCB = True
 
-from PyQt6.QtCore import (QDate, QElapsedTimer, QFileSystemWatcher, QObject, QPoint, QRect, QSettings, Qt,
+from PyQt6.QtCore import (QDate, QElapsedTimer, QFileSystemWatcher, QObject, QPoint, QPointF, QRect, QSettings, Qt,
                           QTime, QTimer,
                           pyqtClassInfo, pyqtSlot)
-from PyQt6.QtGui import (QActionGroup, QBitmap, QCursor, QGuiApplication, QIcon, QImage, QPainter,
-                         QPixmap, QRegion)
+from PyQt6.QtGui import (QActionGroup, QBitmap, QColor, QCursor, QFont, QFontMetrics, QGuiApplication, QIcon,
+                         QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion)
 from PyQt6.QtNetwork import QLocalServer
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout,
                              QDateEdit, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox,
@@ -140,6 +140,7 @@ PREF_DEFAULTS = {
     "scenes_off": [],         # scenes he doesn't do on his own (the Play menu still has them all)
     "quiet": False,           # stays put and keeps to himself; Claude Code still shows
     "claude": True,           # follows Claude Code through its hooks
+    "status": True,           # a bubble over his head: which sessions work, wait on you, or are done
     "pointer": True,          # watches the pointer
     "petting": True,          # pet him for hearts
     "grab": True,             # jumps up and hangs off a pointer that hangs around above him
@@ -383,9 +384,42 @@ def runtime_dir():
     return os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
 
 
+WINDOWS_PIPE = r"\\.\pipe\clawd-pet"
+
+
 def socket_path():
-    """Where the pet listens for clawd_hook.py. Keep in sync with the hook."""
-    return os.environ.get("CLAWD_PET_SOCKET") or os.path.join(runtime_dir(), "clawd-pet.sock")
+    """Where the pet listens for clawd_hook.py. Keep in sync with the hook.
+    On Windows a named pipe: QLocalServer listens on one, and Python there
+    has no Unix sockets."""
+    if os.environ.get("CLAWD_PET_SOCKET"):
+        return os.environ["CLAWD_PET_SOCKET"]
+    if sys.platform == "win32":
+        return WINDOWS_PIPE
+    return os.path.join(runtime_dir(), "clawd-pet.sock")
+
+
+def send_to_running(data, path=None):
+    """Connect to a running Clawd and send `data` (maybe nothing). True if
+    one is listening. A Unix socket, or on Windows a named pipe."""
+    path = path or socket_path()
+    if sys.platform == "win32" and path.startswith("\\\\.\\pipe\\"):
+        try:
+            with open(path, "wb", buffering=0) as f:
+                if data:
+                    f.write(data)
+            return True
+        except OSError as e:
+            return getattr(e, "winerror", None) == 231      # every instance busy: he's there
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(1)
+        s.connect(path)
+        if data:
+            s.sendall(data)
+        s.close()
+        return True
+    except (OSError, AttributeError):
+        return False
 
 
 # ── Sprites ─────────────────────────────────────────────────────────
@@ -773,6 +807,19 @@ def cursor_grip(path=os.path.expanduser("~/.config/kcminputrc")):
     except (OSError, ValueError):
         pass
     return round(size * 7 / 24), round(size * 16 / 24)
+
+
+def middle_button_down():
+    """Is the wheel (middle button) held down, whatever window the pointer is
+    over? While he hangs off the pointer its clicks go through him to the
+    app below, so Qt never sees them: Windows can be asked directly. Elsewhere
+    there's no asking, so never."""
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(ctypes.windll.user32.GetAsyncKeyState(0x04) & 0x8000)    # VK_MBUTTON
+    except (AttributeError, OSError):
+        return False
 
 
 def poke_rows(idle):
@@ -1237,9 +1284,16 @@ def open_claude_code(kind="continue"):
 # ── Starting, restarting, starting at login ─────────────────────────
 
 SCRIPT = os.path.join(HERE, "claude_pet.py")
-AUTOSTART = os.path.expanduser("~/.config/autostart/clawd-pet.desktop")
-LAUNCHER = os.path.expanduser("~/.local/share/applications/clawd-pet.desktop")
-DATA_DIR = os.path.expanduser("~/.local/share/clawd-pet")
+if sys.platform == "win32":        # shortcuts: in Startup to start at login, and in the Start menu
+    _PROGRAMS = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
+                             "Microsoft", "Windows", "Start Menu", "Programs")
+    AUTOSTART = os.path.join(_PROGRAMS, "Startup", "Clawd.lnk")
+    LAUNCHER = os.path.join(_PROGRAMS, "Clawd.lnk")
+    DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "clawd-pet")
+else:
+    AUTOSTART = os.path.expanduser("~/.config/autostart/clawd-pet.desktop")
+    LAUNCHER = os.path.expanduser("~/.local/share/applications/clawd-pet.desktop")
+    DATA_DIR = os.path.expanduser("~/.local/share/clawd-pet")
 
 
 def restart_command():
@@ -1269,15 +1323,7 @@ def fresh_start(env=None):
 def show_running(path=None):
     """Bring the Clawd that's already running into view (on a desktop without
     a tray, starting him again is how you get him back). False if none is."""
-    try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(1)
-        s.connect(path or socket_path())
-        s.sendall(b'{"cmd": "show"}\n')
-        s.close()
-        return True
-    except (OSError, AttributeError):
-        return False
+    return send_to_running(b'{"cmd": "show"}\n', path)
 
 
 def xwayland_missing(env=None, forced=None):
@@ -1289,14 +1335,7 @@ def xwayland_missing(env=None, forced=None):
 
 def already_running(path=None):
     """Is another Clawd listening on the socket? (A stale socket file doesn't count.)"""
-    try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(1)
-        s.connect(path or socket_path())
-        s.close()
-        return True
-    except (OSError, AttributeError):
-        return False
+    return send_to_running(b"", path)
 
 
 def _exec_arg(arg):
@@ -1329,7 +1368,47 @@ def write_icon(folder):
     p.drawImage(QRect((256 - w) // 2, (256 - h) // 2, w, h), idle)
     p.end()
     img.save(path)
+    img.save(os.path.join(folder, "clawd.ico"))          # Windows shortcuts want an .ico
     return path
+
+
+def windowless_python(exe=None):
+    """On Windows, pythonw.exe beside `exe` (no console window), if there is one."""
+    exe = exe or sys.executable
+    folder, name = os.path.split(exe)
+    if name.lower() == "python.exe" and os.path.exists(os.path.join(folder, "pythonw.exe")):
+        return os.path.join(folder, "pythonw.exe")
+    return exe
+
+
+def write_shortcut(path, icon):
+    """A Windows shortcut that starts him (windowless, from his folder), made
+    through the shell's own COM object. The values go in by environment, so
+    no path needs quoting for PowerShell. True if it was made."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    env = {**os.environ, "CLAWD_LNK": path, "CLAWD_TARGET": windowless_python(),
+           "CLAWD_ARGS": '"' + SCRIPT + '"', "CLAWD_DIR": HERE, "CLAWD_ICON": icon + ",0"}
+    script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CLAWD_LNK); "
+              "$s.TargetPath = $env:CLAWD_TARGET; $s.Arguments = $env:CLAWD_ARGS; "
+              "$s.WorkingDirectory = $env:CLAWD_DIR; $s.IconLocation = $env:CLAWD_ICON; "
+              "$s.Description = 'Clawd, the Claude Code mascot, living on your desktop'; $s.Save()")
+    try:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env,
+                       timeout=30, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return os.path.exists(path)
+
+
+def write_entry(path, icon_dir, autostart=False):
+    """One way to start him: a Windows shortcut (.lnk) or a desktop entry."""
+    icon = write_icon(icon_dir)
+    if path.lower().endswith(".lnk"):
+        return write_shortcut(path, os.path.join(icon_dir, "clawd.ico"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(desktop_entry(icon, autostart=autostart))
+    return True
 
 
 def hook_installer():
@@ -1365,16 +1444,13 @@ def run_hook_installer(remove=False):
 
 def install_entries(autostart=False, launcher=LAUNCHER, entry=AUTOSTART, icon_dir=DATA_DIR):
     """For install.sh: Clawd in the app launcher, and at login if asked."""
-    icon = write_icon(icon_dir)
     for path, auto in [(launcher, False)] + ([(entry, True)] if autostart else []):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(desktop_entry(icon, autostart=auto))
+        write_entry(path, icon_dir, autostart=auto)
 
 
 def uninstall_entries(launcher=LAUNCHER, entry=AUTOSTART, icon_dir=DATA_DIR):
     """For install.sh --uninstall: the launcher and login entries and the icon."""
-    for path in (launcher, entry, os.path.join(icon_dir, "clawd.png")):
+    for path in (launcher, entry, os.path.join(icon_dir, "clawd.png"), os.path.join(icon_dir, "clawd.ico")):
         if os.path.exists(path):
             os.remove(path)
 
@@ -1384,18 +1460,16 @@ def autostart_enabled(entry=AUTOSTART):
 
 
 def set_autostart(on, entry=AUTOSTART, launcher=LAUNCHER, icon_dir=DATA_DIR):
-    """Start at login (an XDG autostart entry, which Plasma and GNOME both read).
-    Turning it on also puts Clawd in the app launcher, which stays when it's
-    turned off so he can still be started by hand."""
+    """Start at login: an XDG autostart entry (Plasma and GNOME both read it),
+    or on Windows a shortcut in the Startup folder. Turning it on also puts
+    Clawd in the app launcher (the Start menu), which stays when it's turned
+    off so he can still be started by hand."""
     if not on:
         if os.path.exists(entry):
             os.remove(entry)
         return
-    icon = write_icon(icon_dir)
     for path, auto in ((entry, True), (launcher, False)):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write(desktop_entry(icon, autostart=auto))
+        write_entry(path, icon_dir, autostart=auto)
 
 
 def claude_link_for_folder(folder):
@@ -2134,6 +2208,148 @@ class Prop(QWidget):
         p.end()
 
 
+# ── The status bubble ───────────────────────────────────────────────
+
+STATUS_DONE_FOR = 60_000      # ms a finished session stays listed as done
+STATUS_MOST = 5               # rows at most
+STATUS_ORDER = {"waiting": 0, "busy": 1, "done": 2}
+
+
+def short_label(text, most):
+    """Short enough for a bubble row: an MCP tool by its own name, and an ellipsis past `most`."""
+    if text.startswith("mcp__"):
+        text = text.split("__")[-1] or text           # mcp__windows-mcp__Screenshot: Screenshot
+    return text if len(text) <= most else text[:most - 1] + "…"
+
+
+def status_lines(sessions, now, done_for=STATUS_DONE_FOR, most=STATUS_MOST):
+    """What his status bubble lists, one (state, name, detail) per session:
+    waiting on you first, then working, then lately done; newest first in each."""
+    rows = []
+    for sid, s in sessions.items():
+        state = s["state"]
+        if state == "idle":
+            if s.get("done_at") is None or now - s["done_at"] > done_for:
+                continue
+            state, detail, at = "done", "failed" if s.get("failed") else "done", s["done_at"]
+        elif state == "waiting":
+            detail, at = "needs you", s["seen"]
+        else:
+            detail, at = short_label(s.get("tool") or "thinking", 14), s["since"]
+        rows.append((STATUS_ORDER[state], -at, state, short_label(s.get("project") or str(sid)[:8], 18), detail))
+    rows.sort()
+    return tuple((state, name, detail) for _, _, state, name, detail in rows[:most])
+
+
+def polygon(points):
+    return QPolygonF([QPointF(x, y) for x, y in points])
+
+
+class StatusBubble(QWidget):
+    """A click-through speech bubble over his head listing Claude Code's
+    sessions: a spinner for working, "!" for waiting on you, a tick for done."""
+
+    BG, EDGE = QColor(38, 38, 36, 238), QColor("#d97757")
+    TEXT, DIM = QColor("#f5f4ed"), QColor("#a8a29e")
+    MARK = {"busy": QColor("#d97757"), "waiting": QColor("#f2b544"),
+            "done": QColor("#7fc77f"), "failed": QColor("#e06c5a")}
+
+    def __init__(self):
+        super().__init__(None, Qt.WindowType.FramelessWindowHint
+                         | Qt.WindowType.WindowStaysOnTopHint
+                         | Qt.WindowType.Tool
+                         | Qt.WindowType.WindowDoesNotAcceptFocus
+                         | Qt.WindowType.X11BypassWindowManagerHint
+                         | Qt.WindowType.WindowTransparentForInput)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.lines, self.phase, self.scale = (), 0, 0
+
+    def set_lines(self, lines, phase, scale):
+        relayout = lines != self.lines or scale != self.scale
+        self.lines, self.phase, self.scale = lines, phase, scale
+        if relayout:
+            self.font = QFont("Consolas")
+            self.font.setStyleHint(QFont.StyleHint.Monospace)
+            self.font.setPixelSize(8 + scale)
+            self.font.setBold(True)
+            fm = QFontMetrics(self.font)
+            self.u = max(1, scale // 2)                     # one "pixel" of the bubble's pixel art
+            self.row = fm.height() + 2 * self.u
+            self.name_w = max(fm.horizontalAdvance(n) for _, n, _ in lines)
+            self.detail_w = max(fm.horizontalAdvance(d) for _, _, d in lines)
+            pad = 3 * self.u
+            w = pad + self.row + self.name_w + 4 * self.u + self.detail_w + pad
+            h = pad + self.row * len(lines) + pad + 3 * self.u         # and the tail below
+            self.resize(int(w), int(h))
+        self.update()
+
+    def paintEvent(self, _event):
+        if not self.lines:
+            return
+        u, row = self.u, self.row
+        w, h = self.width(), self.height() - 3 * u
+        p = QPainter(self)
+        # the body, with notched pixel corners, and a stepped tail pointing down at him
+        body = QPainterPath()
+        body.addPolygon(polygon([(u, 0), (w - u, 0), (w - u, u), (w, u), (w, h - u), (w - u, h - u),
+                                        (w - u, h), (u, h), (u, h - u), (0, h - u), (0, u), (u, u)]))
+        p.fillPath(body, self.EDGE)
+        inner = QPainterPath()
+        inner.addRect(u, u, w - 2 * u, h - 2 * u)
+        p.fillPath(inner, self.BG)
+        cx = w // 2
+        for k, half in enumerate((2, 1, 0)):                    # three steps, narrowing
+            p.fillRect(int(cx - (half + 1) * u), h + k * u - (u if k == 0 else 0), int((2 * half + 2) * u),
+                       u + (u if k == 0 else 0), self.EDGE)
+        p.fillRect(int(cx - 2 * u), h - u, 4 * u, u, self.BG)
+        p.setFont(self.font)
+        pad = 3 * u
+        for i, (state, name, detail) in enumerate(self.lines):
+            top = pad + i * row
+            self._mark(p, state if detail != "failed" else "failed", pad, top, row)
+            x = pad + row
+            p.setPen(self.TEXT)
+            p.drawText(QRect(int(x), int(top), int(self.name_w), int(row)), Qt.AlignmentFlag.AlignVCenter, name)
+            p.setPen(self.DIM if state == "busy" else self.MARK["failed" if detail == "failed" else state])
+            p.drawText(QRect(int(w - pad - self.detail_w), int(top), int(self.detail_w), int(row)),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, detail)
+        p.end()
+
+    def _mark(self, p, state, x, top, row):
+        """The icon in front of a row, drawn on the same pixel grid."""
+        u, c = self.u, self.MARK[state]
+        s = row - 4 * u                                          # the icon's size
+        x0, y0 = x + u, top + (row - s) / 2
+        if state == "busy":                                      # a lit cell going round a 3x3 ring
+            big = row - 3 * u                                    # a little bigger than the other icons
+            cell, bx, by = big / 3, x, top + 1.5 * u
+            ring = [(0, 0), (1, 0), (2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (0, 1)]
+            for k, (cx, cy) in enumerate(ring):
+                behind = (self.phase - k) % 8                    # 0: lit now; 1, 2: its fading tail
+                col = QColor(c)
+                col.setAlpha((255, 190, 130)[behind] if behind < 3 else 70)
+                p.fillRect(int(bx + cx * cell), int(by + cy * cell), max(2, int(cell) - 1),
+                           max(2, int(cell) - 1), col)
+        elif state == "waiting":                                 # "!" on amber
+            p.fillRect(int(x0), int(y0), int(s), int(s), c)
+            bar = max(1, u)
+            p.fillRect(int(x0 + s / 2 - bar / 2), int(y0 + u), int(bar), int(s - 4 * u), self.BG)
+            p.fillRect(int(x0 + s / 2 - bar / 2), int(y0 + s - 2 * u), int(bar), int(bar), self.BG)
+        else:
+            pen = QPen(c, max(2, u))
+            pen.setCapStyle(Qt.PenCapStyle.SquareCap)
+            p.setPen(pen)
+            if state == "done":                                  # a tick
+                p.drawPolyline(polygon([(x0, y0 + s * 0.55), (x0 + s * 0.38, y0 + s * 0.9),
+                                               (x0 + s, y0 + s * 0.15)]))
+            else:                                                # failed: a cross
+                p.drawLine(int(x0), int(y0), int(x0 + s), int(y0 + s))
+                p.drawLine(int(x0 + s), int(y0), int(x0), int(y0 + s))
+
+
+
 def set_window_type(widget, kind):
     """Give an X11 window an EWMH type Qt has no flag for. Only works before
     the window is first shown: the window manager reads it when it maps."""
@@ -2287,6 +2503,7 @@ class ClawdPet(QWidget):
         self.ducked = False            # hidden while something is fullscreen on his screen
 
         self.sessions = {}             # Claude Code sessions: state, since, seen
+        self.bubble = None             # the status bubble over his head (made when first needed)
         self.tool_style = "type"       # what the latest tool calls for (see TOOL_STYLES)
         self.work_style = None         # what he's actually doing about it right now
         self._stumble = False
@@ -2748,6 +2965,9 @@ class ClawdPet(QWidget):
         wait = max(TICK_MS, min(self.wait, IDLE_TICK))
         if self.now < self._nudge_until:
             wait = min(wait, 75)
+        b = self.bubble
+        if b is not None and b.isVisible() and any(st == "busy" for st, _, _ in b.lines):
+            wait = min(wait, 110)                            # the bubble's spinner turns
         for q in self.particles:
             if q.get("flap") or q.get("g") or q.get("orbit") or q.get("wave"):
                 return TICK_MS
@@ -2778,7 +2998,10 @@ class ClawdPet(QWidget):
                 self.wait += next(self.script)
             except StopIteration:
                 self._next()
-        if self._poll_cursor and self.now - self._polled > 100 and self._reported_at < 0:
+        # Hanging off the pointer he has to keep up with it every frame; ten
+        # times a second is plenty for watching it. (Windows has no desktop feed.)
+        poll_every = 0 if self._dangling else 100
+        if self._poll_cursor and self.now - self._polled > poll_every and self._reported_at < 0:
             self._polled = self.now
             p = QCursor.pos()
             if self.cursor is None or (p.x(), p.y()) != self.cursor[:2]:
@@ -2800,6 +3023,44 @@ class ClawdPet(QWidget):
             self.counts["moves"] += 1
         self._refresh()
         self._sync_catcher()
+        self._sync_bubble()
+
+    def bubble_lines(self):
+        """The sessions his status bubble lists now (none when it's off)."""
+        if not (self.prefs["claude"] and self.prefs["status"]):
+            return ()
+        self.claude_mode()                       # forgets sessions Claude Code left long ago
+        return status_lines(self.sessions, self.now)
+
+    def _sync_bubble(self):
+        """Keep the status bubble over his head, or out of sight: hanging off the
+        pointer it would cover the pointer, and it goes when he does."""
+        lines = self.bubble_lines()
+        show = (lines and self.isVisible() and not self.ducked and not self._dangling
+                and self.action not in ("duck", "farewell", "held"))
+        b = self.bubble
+        if not show:
+            if b is not None and b.isVisible():
+                b.hide()
+            return
+        if b is None:
+            b = self.bubble = StatusBubble()
+        phase = int(self.now // 110) % 8 if any(st == "busy" for st, _, _ in lines) else 0
+        if lines != b.lines or phase != b.phase or self.scale != b.scale:
+            b.set_lines(lines, phase, self.scale)
+        left, right = self.box_span()
+        s = self.scale
+        x = (left + right) / 2 - b.width() / 2
+        y = self.y + self.home_px.y() - self.lift * s - 11 * s - b.height()    # well clear of his hat
+        screen = QGuiApplication.screenAt(QPoint(int((left + right) / 2), int(self.y + self.home_px.y())))
+        if screen is not None:
+            g = screen.geometry()
+            x = min(max(x, g.left()), g.right() - b.width())
+            y = max(y, g.top())
+        if (b.x(), b.y()) != (int(x), int(y)):
+            b.move(int(x), int(y))
+        if not b.isVisible():
+            b.show()
 
     def _sync_catcher(self):
         """Keep the drop target exactly under him: same place, size, shape and visibility."""
@@ -2989,12 +3250,18 @@ class ClawdPet(QWidget):
         self._last_activity = self.now
         s = self.sessions.setdefault(sid, {"state": "idle", "since": self.now, "seen": self.now})
         s["seen"] = self.now
+        if msg.get("project"):
+            s["project"] = str(msg["project"])[:40]          # its folder's name, for the status bubble
         if ev in BUSY_EVENTS:
             if s["state"] != "busy":
                 s["since"] = self.now
             s["state"] = "busy"
+            s.pop("done_at", None)
+            if ev == "UserPromptSubmit":
+                s["tool"] = None                             # thinking, before any tool
             if ev == "PreToolUse" and msg.get("tool"):
                 self.tool_style = TOOL_STYLES.get(msg["tool"], "type")
+                s["tool"] = str(msg["tool"])[:40]
             if ev == "PostToolUseFailure":
                 self._stumble = True
         elif ev == "PermissionRequest" or (ev == "Notification" and (
@@ -3003,6 +3270,8 @@ class ClawdPet(QWidget):
         elif ev in ("Stop", "StopFailure"):
             if ev == "Stop" and s["state"] != "idle":
                 self.celebrate = self.now - s["since"]
+            if s["state"] != "idle":
+                s["done_at"], s["failed"] = self.now, ev == "StopFailure"   # listed as done for a while
             s["state"] = "idle"
         elif ev == "SessionStart":
             self.greet = True
@@ -4471,7 +4740,14 @@ class ClawdPet(QWidget):
             if 30 < abs(target - left) <= GRAB_WALK * self.scale:
                 yield from self._walk_to(target)
         self.show_frame("jump", 1)                  # crouch
-        yield 160
+        # His whirled-round frames take ~60 ms each to build the first time:
+        # build them now, while he's still on the floor, not mid-swing.
+        spent, hat = 0.0, self.hat()
+        for face in ("idle", "happy", "surprised", "squeezed"):
+            t = self._ms()
+            self.sp.spin_anim(face, hat)
+            spent += self._ms() - t
+        yield max(16, 160 - spent)
         yield from self._leap_to_pointer()
         yield from self._dangle()
 
@@ -4512,10 +4788,15 @@ class ClawdPet(QWidget):
         face, face_until = "idle", 0.0
         tired_at = None
         last_t = self.now - TICK_MS                    # the first step draws him hanging straight away
+        wheel = middle_button_down()                   # held since before he grabbed: not a click
         while True:
             c = self.cursor
             if c is None:
                 break
+            pressed = middle_button_down()
+            if pressed and not wheel:                  # the wheel pressed: let go
+                self._release = True
+            wheel = pressed
             # the pointer's speed over the time that really passed: ticks come
             # unevenly, and a whirl mistaken for a shake would throw him off
             dt = min(0.1, (self.now - last_t) / 1000)
@@ -6541,6 +6822,10 @@ class ClawdPet(QWidget):
         follow.setCheckable(True)
         follow.setChecked(self.prefs["claude"])
         follow.triggered.connect(lambda on: self.set_pref("claude", on))
+        status = m.addAction("Session status bubble")
+        status.setCheckable(True)
+        status.setChecked(self.prefs["status"])
+        status.triggered.connect(lambda on: self.set_pref("status", on))
         m.addAction("Settings…").triggered.connect(lambda _=False: self.open_settings())
         login = m.addAction("Start at login")
         login.setCheckable(True)
@@ -6672,6 +6957,8 @@ class SettingsDialog(QDialog):
         self.login.setChecked(autostart_enabled())
         self.login.toggled.connect(lambda on: (set_autostart(on), self.pet.settings_changed("login", not on, on)))
         grid.addWidget(self.login, 2, 0, 1, 2)
+        grid.addWidget(self._check("status", "A bubble over his head listing each session: working, "
+                                             "waiting on you, or done"), 3, 0, 1, 2)
         root.addWidget(box)
         self._show_hooks()
 

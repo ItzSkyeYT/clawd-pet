@@ -23,8 +23,17 @@ ctypes libX11 (`X11`), which also gives the work area without xprop. Rows are al
 Plasma's config on KDE, `gsettings monitor`/`xfconf-query -m` on GNOME, Cinnamon, MATE,
 Budgie and XFCE.
 
+**Windows** has no desktop feed: the pointer comes from polling `QCursor.pos()` (every
+frame while he dangles from it, else ten times a second) and he sees no windows. The
+socket is the named pipe `\\.\pipe\clawd-pet` (QLocalServer listens on one there, and
+Windows Python has no `AF_UNIX`); `send_to_running()` and the hook open it like a file.
+Qt splits `QT_QPA_PLATFORM` on `:`, so the tests and media tools pass the screens file as
+a relative path there, and point the offscreen fonts at `C:\Windows\Fonts`.
+
 - **Start at login**: tick "Start at login" in his menu (writes
-  `~/.config/autostart/clawd-pet.desktop`, and a "Clawd" entry in the app launcher)
+  `~/.config/autostart/clawd-pet.desktop`, and a "Clawd" entry in the app launcher; on
+  Windows, `Clawd.lnk` shortcuts in the Startup folder and the Start menu, running
+  `pythonw.exe` so no console opens, written through PowerShell's `WScript.Shell`)
 - **Restart**: "Restart Clawd" in his menu, or `{"cmd": "restart"}` on the socket; he
   re-execs himself in place (same process), so it also picks up code changes
 - Only one Clawd runs at a time: a second copy sees the socket in use and exits
@@ -34,12 +43,21 @@ Budgie and XFCE.
 python tools/install_hooks.py            # adds async hooks to ~/.claude/settings.json
 python tools/install_hooks.py --remove   # takes them out again
 ```
-`clawd_hook.py` forwards event, tool and session names (never tool inputs) over
-`$XDG_RUNTIME_DIR/clawd-pet.sock`. The socket also takes `{"cmd": "status"}`,
+`clawd_hook.py` forwards event, tool and session names, and the basename of the
+session's folder for the status bubble (never tool inputs or the full path), over
+`$XDG_RUNTIME_DIR/clawd-pet.sock` (`\\.\pipe\clawd-pet` on Windows, where the hook
+command names the real Python's full path). The socket also takes `{"cmd": "status"}`,
 `{"cmd": "icons"}` and `{"cmd": "play", "action": "climb"}` (handy for testing; any
 name in `PLAYABLE`, including `yawn`, `coffee`, `remind_water`) and
 `{"cmd": "set", "pref": "claude", "value": false}` (any setting, type-checked). The
 settings dialog shows whether the hooks are installed and can install or remove them.
+
+**The status bubble** (`StatusBubble`, pref `status`, in his menu and settings): a
+click-through window over his head, 11 cells above it, listing each session
+(`status_lines()`): waiting on you first, then working (a spinner and the tool, MCP tools
+by their own name), then done or failed for a minute after `Stop`/`StopFailure`. It hides
+while he dangles from the pointer (it would cover it), ducks, is held or says goodbye,
+and when there's nothing to list.
 
 **Follow Claude Code** (menu and settings, pref `claude`) turns the whole integration
 off without touching the hooks: he ignores every event (prompts still count as you
@@ -96,7 +114,8 @@ to what Claude Code is doing.
   right round it, over the top and all; a good spin leaves him dizzy (stars), and letting
   go mid-spin flings him. Left hanging around near him (off to one side,
   he walks under it) it gets grabbed now and then: 80%, 45 s apart (15 s when lively). He lets go when he's had enough (hanging by one hand first) or when you shake the
-  pointer back and forth, and drops with the swing you gave him. Never over the tip, so
+  pointer back and forth or press the wheel (Windows only: `middle_button_down()` asks
+  user32, since the click goes through him to the app below), and drops with the swing you gave him. Never over the tip, so
   your clicks always go through. Play → "Grab the pointer" sends him after it wherever it
   is; the setting is under Reactions
 - He watches a nearby pointer and glances at it now and then (on KDE Wayland a KWin
