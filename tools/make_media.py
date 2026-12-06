@@ -74,11 +74,15 @@ class Stage:
     crop = None
     crops = {}
 
-    def __init__(self, windows=(), icons=(), clock=AFTERNOON, seed=1, frame_ms=FRAME_MS):
+    def __init__(self, windows=(), icons=(), clock=AFTERNOON, seed=1, frame_ms=FRAME_MS, playtime=False):
         random.seed(seed)
         cp.wall_clock = lambda: clock
         pet = self.pet = cp.ClawdPet(SPRITES, settings=None)
         pet.show()
+        if playtime:                        # hmAdil's: the garden, toys and the rest, on a clear desktop
+            pet.prefs["visitors"] = False   # nothing comes along unasked
+            pet.prefs["day_cycle"] = False
+            pet.fun.start()
         pet.timer.stop()
         pet.launch_claude_code = lambda *a, **k: None
         pet.icon_source = lambda: list(icons)
@@ -94,6 +98,10 @@ class Stage:
         self.extra = None                   # draws more on top: fn(painter)
         self.keep = []                      # rects the crop must include (a window being climbed...)
 
+    def playthings(self):
+        fun = self.pet.fun
+        return [w for w in fun.things.values()] + ([fun.bubble] if fun.bubble is not None else [])
+
     def stand(self, box_left, on=None):
         pet = self.pet
         pet.set_box_left(box_left)
@@ -108,6 +116,8 @@ class Stage:
         while self.t < end:
             for _ in range(self.frame_ms // STEP_MS):
                 self.pet.advance(STEP_MS)
+                if self.pet.fun.live:
+                    self.pet.fun.animate(STEP_MS)
                 self.t += STEP_MS
                 if each:
                     each(self.t)
@@ -125,7 +135,7 @@ class Stage:
         mask = getattr(pet, "_mask", None)
         body = mask.boundingRect() if mask is not None and not mask.isEmpty() else pet.rect()
         box = body.translated(int(pet.x), int(pet.y))
-        for prop in (pet.ladder, pet.rope):
+        for prop in (pet.ladder, pet.rope) + tuple(self.playthings()):
             if prop.isVisible():
                 box = box.united(prop.geometry())
         if self.show_cursor and pet.cursor is not None:
@@ -156,11 +166,17 @@ class Stage:
                 shown = int(g.height() * prop.reveal)
                 top = 0 if prop.from_top else g.height() - shown
                 p.drawPixmap(g.x(), g.y() + top, prop.image, 0, top, g.width(), shown)
+        for w in self.playthings():               # the playtime's things, behind him
+            if w.isVisible() and getattr(w, "cells", None) is not None:
+                p.drawImage(w.geometry(), w.cells)
         p.save()
         p.translate(int(self.pet.x), int(self.pet.y))
         p.setClipRect(self.pet.rect())                   # his window's edges, as on screen
         self.pet.paint(p)
         p.restore()
+        bubble = self.pet.fun.bubble              # and its speech bubble, over him
+        if bubble is not None and bubble.isVisible():
+            p.drawPixmap(bubble.pos(), bubble.grab())
         if self.extra:
             self.extra(p)
         if self.show_cursor and self.pet.cursor is not None:
@@ -684,6 +700,45 @@ def _snowhush():
     st.pet.play("catch_weather")
     st.settle("catch_weather", ms=20_000, tail=600)
     st.save("snowhush", "S")
+
+
+def playtime_scene(name, action, caption, ms=16_000, music=False, size=None, seed=3, max_h=None, found=False):
+    @scene(name, "playtime", caption)
+    def _():
+        st = Stage(playtime=True, seed=seed)
+        st.stand(2700)                              # the playtime's on the primary screen, the monitor
+        bed = st.pet.fun.things.get("planter")
+        if bed is not None and bed.isVisible():     # beside the flower bed, not a walk away from it
+            st.stand(bed.x() + bed.width() + 40)
+        if music:                                   # something playing (the level of a loud-ish song)
+            st.pet.fun.meter = lambda: 0.4
+            st.run(5000, until=lambda: st.pet.fun.music)
+        st.run(300)
+        st.pet.play(action)
+        if found:                                   # hide and seek: you spot him peeking out
+            st.run(30_000, until=lambda: st.pet.fun.peeking)
+            st.run(500)
+            st.pet.fun.found = True
+        st.settle(action, ms=ms, tail=500)
+        st.save(name, size, max_h=max_h)
+
+
+for _name, _caption in (("garden", "He looks after the flower bed"), ("gift", "He brings you a flower"),
+                        ("ball", "Throw him a ball"), ("snack", "Give him a cookie"),
+                        ("fishing", "Fishing off the taskbar"),
+                        ("chase", "Chasing a butterfly"), ("rain", "Rain on the garden"),
+                        ("confused", "Wondering what you're doing"), ("sigh", "Bored"),
+                        ("pebble", "Kicking a pebble"), ("pout", "Sulking"), ("strut", "Showing off"),
+                        ("charged", "Plugged back in")):
+    playtime_scene("pt_" + _name, _name, _caption)
+for _name, _caption in (("groove", "Dancing to the music, headphones on"), ("band", "In a band"),
+                        ("study", "Studying beside you, nodding along"),
+                        ("lullaby", "A lullaby sends him to sleep")):
+    playtime_scene("pt_" + _name, _name, _caption, music=True)
+playtime_scene("pt_disco", "disco", "Disco!", music=True, max_h=330)
+for _name, _caption in (("taskbar", "Inspecting the taskbar"), ("climb_wall", "Up the side of the screen"),
+                        ("ceiling", "Hanging from the top of the screen")):
+    playtime_scene("pt_" + _name, _name, _caption)
 
 
 @scene("goodbye", "you", "Quit him and he goes the way that emoji does")
