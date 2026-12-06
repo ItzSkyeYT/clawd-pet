@@ -23,12 +23,11 @@ ctypes libX11 (`X11`), which also gives the work area without xprop. Rows are al
 Plasma's config on KDE, `gsettings monitor`/`xfconf-query -m` on GNOME, Cinnamon, MATE,
 Budgie and XFCE.
 
-**Windows** has no desktop feed: the pointer comes from polling `QCursor.pos()` (every
-frame while he dangles from it, else ten times a second) and he sees no windows. The
-socket is the named pipe `\\.\pipe\clawd-pet` (QLocalServer listens on one there, and
-Windows Python has no `AF_UNIX`); `send_to_running()` and the hook open it like a file.
-Qt splits `QT_QPA_PLATFORM` on `:`, so the tests and media tools pass the screens file as
-a relative path there, and point the offscreen fonts at `C:\Windows\Fonts`.
+**Windows** (`desktop_kind()` is `"windows"`): ctypes code lives in `win_desktop.py` (the window
+list, desktop icons from the shell's `IFolderView`, wallpaper state, shortcuts); rows are
+converted to Qt's scaled pixels. The hook talks over a named pipe with overlapped, time-limited
+I/O. `build.ps1` makes `dist\Clawd\Clawd.exe`; `install.ps1` installs it. Login start is a
+Startup-folder shortcut, and Restart launches a new process.
 
 - **Start at login**: tick "Start at login" in his menu (writes
   `~/.config/autostart/clawd-pet.desktop`, and a "Clawd" entry in the app launcher; on

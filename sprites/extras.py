@@ -1110,4 +1110,84 @@ EXTRAS = {
             ],
         ],
     },
+    # His bed: headboard, pillow and mattress go behind him, the quilt and the side
+    # rail in front. "at" is the piece's top-left, in cells from the idle pose's.
+    "bed_back": {
+        "at": [-9, -2],
+        "palette": {"W": "#a86b45", "w": "#7a4a30", "h": "#c98a5c", "I": "#faf9f5", "i": "#d1cfc5"},
+        "frames": [
+            [
+                "..........................................",
+                ".hh.......................................",
+                "wWWW......................................",
+                "wWWW......................................",
+                "wWWW......................................",
+                "wWWW.IIIIIIIII............................",
+                "wWWWiIIIIIIIIII...........................",
+                "wWWWiIIIIIIIIII...........................",
+                "wWWWiIIIIIIIIII........................hh.",
+                "wWWWiIIIIIIIIII.......................wWWW",
+                "wWWW.iiiiiiiii........................wWWW",
+                "wWWWIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIwWWW",
+                "wWWWIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIwWWW",
+                "wWWWiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiwWWW",
+                "wWWW..................................wWWW",
+                "wWWW..................................wWWW",
+                "wWWW..................................wWWW",
+                "wWWW..................................wWWW",
+            ],
+        ],
+    },
+    "bed_rail": {
+        "at": [-5, 12],
+        "palette": {"W": "#a86b45", "w": "#7a4a30"},
+        "frames": [
+            [
+                "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW",
+                "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww",
+            ],
+        ],
+    },
+    "bed_quilt_low": {
+        "at": [-5, 9],
+        "palette": {"p": "#6a37b8", "K": "#ec5fb0", "I": "#faf9f5"},
+        "frames": [
+            [
+                "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+                "pKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK",
+                "pppppppppppppppppppppppppppppppppp",
+            ],
+        ],
+    },
+    "bed_quilt": {
+        "at": [-5, 5],
+        "palette": {"P": "#8b4fe0", "p": "#6a37b8", "K": "#ec5fb0", "I": "#faf9f5"},
+        "frames": [
+            [
+                "IIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIIII",
+                "pKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK",
+                "pPPPPKPPPPPPKPPPPPPKPPPPPPKPPPPPPK",
+                "pPPKPPPPPPKPPPPPPKPPPPPPKPPPPPPKPP",
+                "pKPPPPPPKPPPPPPKPPPPPPKPPPPPPKPPPP",
+                "pPPPPPKPPPPPPKPPPPPPKPPPPPPKPPPPPP",
+                "pppppppppppppppppppppppppppppppppp",
+            ],
+        ],
+    },
+    "bed_quilt_up": {
+        "at": [-5, 4],
+        "palette": {"P": "#8b4fe0", "p": "#6a37b8", "K": "#ec5fb0", "I": "#faf9f5"},
+        "frames": [
+            [
+                ".........IIIIIIIIIIIIIIIII........",
+                "IIIIIIIIIKKKKKKKKKKKKKKKKKIIIIIIII",
+                "pKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK",
+                "pPPPPKPPPPPPKPPPPPPKPPPPPPKPPPPPPK",
+                "pPPKPPPPPPKPPPPPPKPPPPPPKPPPPPPKPP",
+                "pKPPPPPPKPPPPPPKPPPPPPKPPPPPPKPPPP",
+                "pPPPPPKPPPPPPKPPPPPPKPPPPPPKPPPPPP",
+                "pppppppppppppppppppppppppppppppppp",
+            ],
+        ],
+    },
 }

@@ -9,3 +9,5 @@ venv/
 # pushed somewhere without redistributing Anthropic's files or your recordings.
 # tools/fetch_official.py re-downloads the official set.
 assets/
+build/
+dist/

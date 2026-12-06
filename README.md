@@ -27,6 +27,11 @@ Every animation is traced pixel for pixel from Anthropic's official Clawd GIFs, 
 moves the way he does in the Claude apps. The rest (hats, props, the umbrella, the
 birthday cake) is drawn on the same pixel grid, in the same palette.
 
+> **This is a fork.** Clawd's desktop pet was made by Mel Boro:
+> [ItzSkyeYT/clawd-pet](https://github.com/ItzSkyeYT/clawd-pet), for Linux. This fork adds
+> a [Windows version](#windows) and [some extras](#what-this-fork-adds). The Windows work
+> is on the `windows` branch.
+
 > Unofficial fan project. Clawd and his artwork belong to Anthropic; this project isn't
 > affiliated with or endorsed by Anthropic.
 
@@ -37,7 +42,66 @@ birthday cake) is drawn on the same pixel grid, in the same palette.
 - [Controls](#controls) · [Settings](#settings) · [Claude Code hooks](#claude-code-hooks)
 - [How it works](#how-it-works) · [Development](#development) · [License](#license)
 
-## Install
+## What this fork adds
+
+Built and tested on Windows 11. I haven't tried these on Linux.
+
+- **Non-stop activity:** he's always up to something, or asleep.
+- **A bed** for his naps.
+- **Screen antics:** he inspects your taskbar, climbs the side of the screen and hangs upside down from the top.
+- **A Play menu that stays open**, so you can try one thing after another.
+- **A flower bed** on the desktop. It grows from seed to bloom; he waters and weeds it. Click it to water, drag it to move it. Flowers droop when thirsty and never die.
+- **Flower gifts:** now and then he brings you one. Click him to take it; see **Flower collection…** in his menu.
+- **Toys:** a ball, cookies, hide and seek, fishing off the taskbar.
+- **Visitors and weather:** butterflies, bees, a snail, the odd shower.
+- **Moods:** happy, playful, bored, sleepy, grumpy, proud. A small bubble says when he's bored or grumpy.
+- **Music:** while anything plays he puts headphones on. With windows open he sits beside you and studies, nodding along; on a clear desktop he dances (choose one or the other under **While music plays**).
+  - He sways to soft parts and leaps to big ones, and sometimes brings out a guitar, drums or a microphone.
+  - After a few songs (or eight minutes) on a clear desktop, a disco ball and coloured lights come down. The flowers sway and butterflies bob in time.
+  - Three minutes of quiet music sends him to sleep. A loud part wakes him.
+  - He says the name of each new song, as Windows' media controls report it. It's never saved or sent anywhere.
+  - For energy and beats he reads only the speaker level, never the audio, so a player turned well down counts as quiet.
+- **Focus session:** pick 10, 25 or 50 minutes from his menu. He studies with you, and finishing makes a flower bloom.
+- **Battery:** sluggish when low, cheers when plugged in.
+
+The flower bed, ball, cookie, visitors, rain and his bed only show while no window is on screen. Each of these can be switched off under **Settings → Playtime**.
+
+## Windows
+
+You need 64-bit Windows 10 or 11 and [Python](https://www.python.org/downloads/) 3.10 or
+newer (tick **Add python.exe to PATH** in its installer). Tested on Windows 11 with Python
+3.10.
+
+1. Get the code: `git clone https://github.com/hmAdil/clawd-pet`, or use **Code → Download
+   ZIP** on this page and unzip it.
+2. Open PowerShell in that folder and build him. The first build downloads what it needs,
+   so be online and give it a few minutes:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\build.ps1
+   ```
+
+3. Add him to the Start menu. It asks whether he should start at sign-in and follow Claude
+   Code:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\install.ps1
+   ```
+
+4. Open **Clawd** from the Start menu. Right-click him for everything he can do.
+
+Keep the folder where it is, because the Start menu entry points into it. To update, run
+`git pull` and build again. To remove him, run `install.ps1` the same way with `-Uninstall`
+on the end.
+
+He stands on your taskbar and climbs your windows, ducks for fullscreen ones, visits
+desktop icons (while they're shown), gets a fright from a new wallpaper and follows Claude
+Code, as on Linux. The pet listens on a named pipe, `\\.\pipe\clawd-pet-<user>`, which
+takes the same JSON commands as the Linux socket.
+
+## Install (Linux)
+
+These steps install Mel Boro's original, which is the one to use on Linux.
 
 ```bash
 git clone https://github.com/ItzSkyeYT/clawd-pet
@@ -397,3 +461,6 @@ The code is [MIT](LICENSE): use it however you like. The artwork (the sprites, a
 GIFs in this README) is not: it's all rights reserved, and using it anywhere but Clawd
 itself needs my permission. [LICENSE-ASSETS.md](LICENSE-ASSETS.md) has the details.
 Clawd himself belongs to Anthropic.
+
+This fork doesn't change those terms. Please don't pass the artwork or a built copy of him
+around outside GitHub forks without Mel Boro's permission. Build your own instead.

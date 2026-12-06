@@ -33,6 +33,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 import webbrowser
@@ -53,8 +54,13 @@ from PyQt6.QtGui import (QActionGroup, QBitmap, QColor, QCursor, QFont, QFontMet
                          QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QRegion)
 from PyQt6.QtNetwork import QLocalServer
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QGridLayout,
-                             QDateEdit, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QSpinBox,
+                             QDateEdit, QFrame, QGroupBox, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSpinBox,
                              QSystemTrayIcon, QTimeEdit, QVBoxLayout, QWidget)
+
+import clawd_hook
+import playtime
+import win_desktop
+import win_media
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SPRITES = os.path.join(HERE, "sprites", "clawd.json")
@@ -103,6 +109,8 @@ LABELS = {
     "visit": "Check out a desktop icon", "read": "Read something from a desktop folder",
     "work": "Typing (Claude Code working)", "attention": "Calling you over (a permission)",
     "celebrate": "Celebrating (Claude Code done)",
+    "taskbar": "Inspect the taskbar", "climb_wall": "Climb the side of the screen",
+    "ceiling": "Hang from the top of the screen",
     "perch_window": "Hop up onto a window", "hop_down": "Hop down from a window",
     "climb_window": "Climb up the side of a window", "climb_down": "Climb down the side of a window",
     "walk_up_window": "Walk up the side of a window", "rope_up_window": "Climb a rope up a window",
@@ -121,22 +129,26 @@ BOUNCY = {"walk", "dance", "jump", "jump_happy", "celebrate", "race", "wave"}   
 PARTIES = ("celebrate", "new_year", "birthday")   # celebrations: the party hat, confetti
 HAT_SWAP = (220, 340)         # ms: a changed hat's old one lifts off, then the new one drops on
 AROUND_THE_DESKTOP = BETWEEN_SCREENS + ["perch_window", "hop_down", "walk_up_window", "rope_up_window",
-                                        "walk_down_window", "rappel_down_window", "window_jump", "visit", "read"]
+                                        "walk_down_window", "rappel_down_window", "window_jump", "visit", "read",
+                                        "taskbar", "climb_wall", "ceiling"]
 CLAUDE_PREVIEWS = ["work", "attention", "celebrate"]
 TIME_SCENES = ["yawn", "morning", "coffee", "birthday", "remind_break", "remind_water"]
 POINTER_SCENES = ["grab"]
 COMING_AND_GOING = ["entrance", "farewell"]   # previews: he drops in again; he comes back
 PLAYABLE = set(ACTIONS + AROUND_THE_DESKTOP + CLAUDE_PREVIEWS + TIME_SCENES + POINTER_SCENES + COMING_AND_GOING
-               + ["idle", "climb_window", "climb_down"])       # those two: either way, at random
+               + ["idle", "climb_window", "climb_down"]       # those two: either way, at random
+               + playtime.SCENES)
+LABELS.update(playtime.LABELS)
 
 EXTRAS_FILE = os.path.join(HERE, "sprites", "extras.py")
 BIRTHDAY_FILE = os.path.join(HERE, "sprites", "birthday.py")
+PLAYTHINGS_FILE = os.path.join(HERE, "sprites", "playthings.py")
 HATS = {"santa_hat": "Santa hat", "pumpkin_hat": "Pumpkin", "party_hat": "Party hat", "nightcap": "Nightcap"}
 
 # ── Settings ────────────────────────────────────────────────────────
 
 PREF_DEFAULTS = {
-    "activity": "normal",     # calm | normal | lively: how long he rests between scenes
+    "activity": "normal",     # calm | normal | lively | nonstop: how long he rests between scenes
     "scenes_off": [],         # scenes he doesn't do on his own (the Play menu still has them all)
     "quiet": False,           # stays put and keeps to himself; Claude Code still shows
     "claude": True,           # follows Claude Code through its hooks
@@ -159,11 +171,20 @@ PREF_DEFAULTS = {
     "break_every": 60,        # ...after this many minutes at the computer
     "water": True,            # water reminders...
     "water_every": 45,        # ...this often (minutes)
+    "garden": True,           # a flower bed on the desktop, which he looks after
+    "visitors": True,         # butterflies, bees, snails and the odd shower
+    "moods": True,            # feelings, with a little bubble when bored or grumpy
+    "music": True,            # headphones on when something's playing
+    "battery": True,          # sluggish on a low battery, perks up plugged in
+    "songs": True,            # says the name of what's playing
+    "music_style": "auto",    # auto | study | dance: what he does while it plays
 }
-ACTIVITY = {"calm": 2.0, "normal": 1.0, "lively": 0.08}     # multiplies the rest between scenes
+ACTIVITY = {"calm": 2.0, "normal": 1.0, "lively": 0.08,     # multiplies the rest between scenes
+            "nonstop": 0.03}                                # always doing something, or asleep
 OWN_SCENES = [["walk", "wave", "jump", "jump_happy", "dance", "laptop"],
               ["sparkler", "cloud", "race", "lurk", "sleep"],
-              ["climb", "leap", "perch_window", "climb_window", "window_jump", "visit", "read"]]
+              ["climb", "leap", "perch_window", "climb_window", "window_jump", "visit", "read",
+               "taskbar", "climb_wall", "ceiling"]]
 OWN_SCENE_ACTIONS = ({k for col in OWN_SCENES for k in col} - {"sleep"}) | {"yawn", "morning", "coffee"}
 
 
@@ -337,7 +358,7 @@ AWAY = 10 * 60_000            # no pointer movement or prompt for this long: you
 PRESENT = 90_000              # reminders only come while you've done something this recently
 REMIND_LOUD = 120_000         # a reminder's first two minutes are loud; then he just holds it up
 REMINDERS = ("remind_water", "remind_break")
-NEVER_GRAB = REMINDERS + ("settings", "grab", "duck", "attention", "held", "fall", "come_down", "entrance", "farewell")
+NEVER_GRAB = REMINDERS + ("study", "band", "disco", "lullaby", "gift", "hideseek", "ball", "snack", "garden", "settings", "grab", "duck", "attention", "held", "fall", "come_down", "entrance", "farewell")
 REMINDER_BITS = {"water_bubble", "break_bubble", "done_button", "done_button_pressed"}
 BUBBLE_AT = (23, -16)         # a reminder's bubble: over his right shoulder, clear of hats and bottles
 DONE_AT = (28, -1)            # its Done button: under the bubble, clear of the bottle at his side
@@ -349,6 +370,10 @@ REMINDER_SPOTS = (            # where they go, in order, so both are on a screen
 SPOT_SLACK = 6                # cells of room it needs to move back over his right shoulder
 BUBBLES = {"bubble", "water_bubble", "break_bubble"}
 MUG_AT = (22, 1)              # the mug in his right hand, handle in his grip (idle cells)
+BED_PIECES = ("bed_back", "bed_rail", "bed_quilt_low", "bed_quilt", "bed_quilt_up")
+BED_LIFT = 2                  # cells he lies above the floor, on its mattress
+BED_REACH = 10                # cells it sticks out past him on each side
+PEEK_ROOM = 10                # cells of window below his feet, for peering over the taskbar
 BOTTLE_UP = (16, -15)         # the bottle held up high in the cheering frame
 BOTTLE_SIDE = (21, -1)        # ...and at his side, standing
 BOTTLE_CROUCH = (21, 3)       # ...and at his side, crouching
@@ -388,32 +413,18 @@ WINDOWS_PIPE = r"\\.\pipe\clawd-pet"
 
 
 def socket_path():
-    """Where the pet listens for clawd_hook.py. Keep in sync with the hook.
-    On Windows a named pipe: QLocalServer listens on one, and Python there
-    has no Unix sockets."""
-    if os.environ.get("CLAWD_PET_SOCKET"):
-        return os.environ["CLAWD_PET_SOCKET"]
+    """Where the pet listens for clawd_hook.py: the hook's own answer (on
+    Windows a named pipe per user, since Python there has no Unix sockets)."""
     if sys.platform == "win32":
-        return WINDOWS_PIPE
-    return os.path.join(runtime_dir(), "clawd-pet.sock")
+        return clawd_hook.socket_path()
+    return os.environ.get("CLAWD_PET_SOCKET") or os.path.join(runtime_dir(), "clawd-pet.sock")
 
 
 def send_to_running(data, path=None):
     """Connect to a running Clawd and send `data` (maybe nothing). True if
-    one is listening. A Unix socket, or on Windows a named pipe."""
-    path = path or socket_path()
-    if sys.platform == "win32" and path.startswith("\\\\.\\pipe\\"):
-        try:
-            with open(path, "wb", buffering=0) as f:
-                if data:
-                    f.write(data)
-            return True
-        except OSError as e:
-            return getattr(e, "winerror", None) == 231      # every instance busy: he's there
+    one is listening: on a Unix socket, or on Windows a named pipe."""
     try:
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(1)
-        s.connect(path)
+        s = clawd_hook.connect(path or socket_path(), 1)
         if data:
             s.sendall(data)
         s.close()
@@ -440,7 +451,7 @@ def grid_image(rows, palette):
 def load_extras(path=EXTRAS_FILE, name="EXTRAS"):
     """sprites/extras.py's EXTRAS (hats and props), or another art file's
     dict, read as plain data: the file is parsed, never imported or run."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         tree = ast.parse(f.read(), path)
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
@@ -794,10 +805,15 @@ def turned_frames(rows, pivot, steps, size):
     return frames
 
 
-def cursor_grip(path=os.path.expanduser("~/.config/kcminputrc")):
+def cursor_grip(path=None):
     """Where on the pointer he holds on, from its tip: the tail of the arrow
     (measured on Breeze's arrow: tip at (4, 4), tail at about (11, 20) at
     size 24), scaled to the configured cursor size."""
+    if path is None:
+        if sys.platform == "win32":             # the Windows arrow: its tail at about (8, 17) of 32
+            size = win_desktop.cursor_size()
+            return round(size * 8 / 32), round(size * 17 / 32)
+        path = os.path.expanduser("~/.config/kcminputrc")
     size = 24
     try:
         with open(path) as f:
@@ -903,6 +919,24 @@ class Sprites:
         self.poses = {k: grid_image(pose_rows(idle, k), palette)
                       for k in ("idle", "blink", "look_l", "look_r", "happy",
                                 "read", "read_l", "read_r", "surprised", "sad", "back")}
+        # looking down (over the taskbar): the eyes three cells lower
+        skin, eye = idle[0][4], idle[EYES[0][1]][EYES[0][0]]
+        down = [list(r) for r in idle]
+        for ex, ey in EYES:
+            for dy, ch in ((0, skin), (1, skin), (3, eye), (4, eye)):
+                down[ey + dy][ex] = down[ey + dy][ex + 1] = ch
+        self.poses["look_d"] = grid_image(["".join(r) for r in down], palette)
+        # ...and upside down, for hanging from the top of the screen: his poses and
+        # his walk, top to bottom (no hat: it stays the right way up or not at all)
+        for k in ("idle", "blink", "look_l", "look_r", "happy"):
+            self.poses["upside_" + k] = grid_image(pose_rows(idle, k)[::-1], palette)
+        walk = data["animations"]["walk"]
+        first, last = walk["loop"]
+        (wx, wy), (_, wh) = walk["home"], walk["size"]
+        self.anims["ceil_walk"] = Anim("ceil_walk", {
+            "size": walk["size"], "home": [wx, wh - wy - self.ih], "loop": [0, last - first],
+            "frames": [{"ms": f["ms"], "rows": f["rows"][::-1]} for f in walk["frames"][first:last + 1]]}, palette)
+        self.anims["ceil_walk"].heads = [None] * (last - first + 1)
         left = climb_rows(idle)
         right = ["".join(reversed(r)) for r in left]
         self.anims["climb"] = Anim("climb", {
@@ -1093,6 +1127,10 @@ class Sprites:
         self.rope_pal = {k: rgb(v) for k, v in self.rope_art["palette"].items()} if self.rope_art else {}
         for name in ("mug", "water_bottle", "break_bubble", "water_bubble"):
             self.props[name] = images(name)[0]
+        self.bed_at = {}                      # his bed's pieces: where each sits
+        for name in BED_PIECES:
+            self.props[name] = images(name)[0]
+            self.bed_at[name] = tuple(extras[name]["at"])
         self.props["mug_held"] = flipped(self.props["mug"])         # handle toward his hand
         if "water_bottle_tilt" in extras:
             self.props["water_bottle_tilt"] = images("water_bottle_tilt")[0]
@@ -1172,7 +1210,7 @@ def cloud_platform(data, palette):
 
 
 def load_sprites(path=SPRITES):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return Sprites(json.load(f))
 
 
@@ -1219,6 +1257,9 @@ def launch_env(env=None):
     env = dict(os.environ if env is None else env)
     if _FORCED_XCB:
         env.pop("QT_QPA_PLATFORM", None)
+    if sys.platform == "win32":                 # not a session inside whichever one started him
+        env.pop("CLAUDECODE", None)
+        env.pop("CLAUDE_CODE_ENTRYPOINT", None)
     return env
 
 
@@ -1239,6 +1280,8 @@ def open_url_command(url, platform=None, which=shutil.which):
 
 def claude_app_installed():
     """Is something registered for claude:// links (the Claude desktop app)?"""
+    if sys.platform == "win32":
+        return win_desktop.protocol_registered("claude")
     if not sys.platform.startswith("linux"):
         return True
     if not shutil.which("xdg-mime"):
@@ -1254,9 +1297,7 @@ def claude_app_installed():
 def open_in_terminal():
     """Claude Code in a terminal. Returns False if no terminal was found."""
     if sys.platform == "win32":
-        subprocess.Popen(["cmd", "/c", "start", "cmd", "/k", "claude"],
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return True
+        return open_windows_terminal()
     if sys.platform == "darwin":
         subprocess.Popen(["osascript", "-e", 'tell application "Terminal" to do script "claude"',
                           "-e", 'tell application "Terminal" to activate'])
@@ -1269,14 +1310,45 @@ def open_in_terminal():
     return True
 
 
+def windows_terminal_command(folder, claude, wt):
+    """Claude Code in `folder`: in Windows Terminal if there is one (to which a
+    ";" starts another command), else in a console of its own."""
+    if wt:
+        return [wt, "-d", folder.replace(";", "\\;"), claude]
+    return ["cmd", "/k", claude]
+
+
+def open_windows_terminal(folder=None):
+    claude = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude.exe")
+    if not os.path.exists(claude):
+        return False
+    folder = folder or os.path.expanduser("~")
+    wt = shutil.which("wt")
+    win_desktop.reset_dll_search()
+    try:
+        subprocess.Popen(windows_terminal_command(folder, claude, wt), cwd=folder, env=launch_env(),
+                         creationflags=0 if wt else getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    except OSError:
+        return False
+    return True
+
+
+def open_app_link(url):
+    """Hand a claude:// link to Windows (not through cmd, which reads "%" and "&")."""
+    win_desktop.reset_dll_search()
+    try:
+        os.startfile(url)
+    except OSError:
+        return False
+    return True
+
+
 def open_claude_code(kind="continue"):
     """The Code tab of the Claude app, falling back to a terminal without the app."""
     if claude_app_installed():
-        cmd = open_url_command(CLAUDE_LINKS[kind])
         if sys.platform == "win32":
-            subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        else:
-            spawn(cmd)
+            return open_app_link(CLAUDE_LINKS[kind]) or open_in_terminal()
+        spawn(open_url_command(CLAUDE_LINKS[kind]))
         return True
     return open_in_terminal()
 
@@ -1284,20 +1356,33 @@ def open_claude_code(kind="continue"):
 # ── Starting, restarting, starting at login ─────────────────────────
 
 SCRIPT = os.path.join(HERE, "claude_pet.py")
-if sys.platform == "win32":        # shortcuts: in Startup to start at login, and in the Start menu
-    _PROGRAMS = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")),
-                             "Microsoft", "Windows", "Start Menu", "Programs")
-    AUTOSTART = os.path.join(_PROGRAMS, "Startup", "Clawd.lnk")
-    LAUNCHER = os.path.join(_PROGRAMS, "Clawd.lnk")
-    DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "clawd-pet")
+if sys.platform == "win32":           # shortcuts in the Start menu and its Startup folder
+    _START_MENU = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~/AppData/Roaming"),
+                               "Microsoft", "Windows", "Start Menu", "Programs")
+    AUTOSTART = os.path.join(_START_MENU, "Startup", "Clawd.lnk")
+    LAUNCHER = os.path.join(_START_MENU, "Clawd.lnk")
+    DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~/AppData/Local"),
+                            "clawd-pet")
 else:
     AUTOSTART = os.path.expanduser("~/.config/autostart/clawd-pet.desktop")
     LAUNCHER = os.path.expanduser("~/.local/share/applications/clawd-pet.desktop")
     DATA_DIR = os.path.expanduser("~/.local/share/clawd-pet")
 
 
+def packaged():
+    """Running as Clawd.exe rather than from the source?"""
+    return getattr(sys, "frozen", False)
+
+
 def restart_command():
-    return [sys.executable, SCRIPT] + sys.argv[1:]
+    return [sys.executable] + ([] if packaged() else [SCRIPT]) + sys.argv[1:]
+
+
+def launch_command():
+    """What a Windows shortcut runs: Clawd.exe, or this script without a console."""
+    if packaged():
+        return [sys.executable]
+    return [windowless_python(), SCRIPT]
 
 
 RESTARTED = "CLAWD_RESTARTED"      # in the environment of the process a Restart re-runs
@@ -1311,6 +1396,8 @@ def env_for_restart(env=None):
     if _FORCED_XCB:
         env.pop("QT_QPA_PLATFORM", None)
     env[RESTARTED] = "1"
+    if packaged():
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"      # a new app of its own, not a helper of this one
     return env
 
 
@@ -1358,7 +1445,7 @@ def desktop_entry(icon, autostart=False):
 def write_icon(folder):
     """Clawd's idle pose as a 256px icon for the launcher and autostart entries."""
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "clawd.png")
+    path = os.path.join(folder, "clawd.ico" if sys.platform == "win32" else "clawd.png")
     idle = load_sprites().poses["idle"]
     s = 256 // max(idle.width(), idle.height())
     img = QImage(256, 256, QImage.Format.Format_ARGB32_Premultiplied)
@@ -1368,7 +1455,6 @@ def write_icon(folder):
     p.drawImage(QRect((256 - w) // 2, (256 - h) // 2, w, h), idle)
     p.end()
     img.save(path)
-    img.save(os.path.join(folder, "clawd.ico"))          # Windows shortcuts want an .ico
     return path
 
 
@@ -1379,36 +1465,6 @@ def windowless_python(exe=None):
     if name.lower() == "python.exe" and os.path.exists(os.path.join(folder, "pythonw.exe")):
         return os.path.join(folder, "pythonw.exe")
     return exe
-
-
-def write_shortcut(path, icon):
-    """A Windows shortcut that starts him (windowless, from his folder), made
-    through the shell's own COM object. The values go in by environment, so
-    no path needs quoting for PowerShell. True if it was made."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    env = {**os.environ, "CLAWD_LNK": path, "CLAWD_TARGET": windowless_python(),
-           "CLAWD_ARGS": '"' + SCRIPT + '"', "CLAWD_DIR": HERE, "CLAWD_ICON": icon + ",0"}
-    script = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CLAWD_LNK); "
-              "$s.TargetPath = $env:CLAWD_TARGET; $s.Arguments = $env:CLAWD_ARGS; "
-              "$s.WorkingDirectory = $env:CLAWD_DIR; $s.IconLocation = $env:CLAWD_ICON; "
-              "$s.Description = 'Clawd, the Claude Code mascot, living on your desktop'; $s.Save()")
-    try:
-        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], env=env,
-                       timeout=30, capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return os.path.exists(path)
-
-
-def write_entry(path, icon_dir, autostart=False):
-    """One way to start him: a Windows shortcut (.lnk) or a desktop entry."""
-    icon = write_icon(icon_dir)
-    if path.lower().endswith(".lnk"):
-        return write_shortcut(path, os.path.join(icon_dir, "clawd.ico"))
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(desktop_entry(icon, autostart=autostart))
-    return True
 
 
 def hook_installer():
@@ -1424,7 +1480,7 @@ def hooks_installed(path=None):
     """(events that run Clawd's hook, events it wants) in Claude Code's settings."""
     inst = hook_installer()
     try:
-        with open(path or inst.SETTINGS) as f:
+        with open(path or inst.SETTINGS, encoding="utf-8-sig") as f:
             hooks = json.load(f).get("hooks") or {}
         have = sum(1 for event in inst.EVENTS
                    if any(inst.MARK in h.get("command", "") for g in hooks.get(event, []) for h in g.get("hooks", [])))
@@ -1435,6 +1491,11 @@ def hooks_installed(path=None):
 
 def run_hook_installer(remove=False):
     """Install (or remove) the hooks with tools/install_hooks.py; True if it worked."""
+    if packaged():                              # Clawd.exe can't run a script: do it here
+        try:
+            return hook_installer().main(["--remove"] if remove else []) == 0
+        except (OSError, ValueError, TypeError, AttributeError):
+            return False
     cmd = [sys.executable, os.path.join(HERE, "tools", "install_hooks.py")] + (["--remove"] if remove else [])
     try:
         return subprocess.run(cmd, timeout=15, capture_output=True).returncode == 0
@@ -1442,10 +1503,21 @@ def run_hook_installer(remove=False):
         return False
 
 
+def write_entry(path, icon, autostart=False):
+    """One launcher or login entry: a .desktop file, or a Windows shortcut."""
+    if sys.platform == "win32":
+        win_desktop.make_shortcut(path, launch_command(), icon)
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(desktop_entry(icon, autostart=autostart))
+
+
 def install_entries(autostart=False, launcher=LAUNCHER, entry=AUTOSTART, icon_dir=DATA_DIR):
     """For install.sh: Clawd in the app launcher, and at login if asked."""
+    icon = write_icon(icon_dir)
     for path, auto in [(launcher, False)] + ([(entry, True)] if autostart else []):
-        write_entry(path, icon_dir, autostart=auto)
+        write_entry(path, icon, auto)
 
 
 def uninstall_entries(launcher=LAUNCHER, entry=AUTOSTART, icon_dir=DATA_DIR):
@@ -1468,8 +1540,12 @@ def set_autostart(on, entry=AUTOSTART, launcher=LAUNCHER, icon_dir=DATA_DIR):
         if os.path.exists(entry):
             os.remove(entry)
         return
-    for path, auto in ((entry, True), (launcher, False)):
-        write_entry(path, icon_dir, autostart=auto)
+    try:
+        icon = write_icon(icon_dir)
+        for path, auto in ((entry, True), (launcher, False)):
+            write_entry(path, icon, auto)
+    except (OSError, subprocess.SubprocessError) as e:      # from a menu: never take him down
+        print("Clawd: couldn't set up starting at login:", e, file=sys.stderr)
 
 
 def claude_link_for_folder(folder):
@@ -1478,12 +1554,12 @@ def claude_link_for_folder(folder):
 
 def open_claude_code_in(folder):
     """A new Claude Code session in `folder`: the app's Code tab, or a terminal there."""
+    if sys.platform == "win32":
+        if claude_app_installed() and open_app_link(claude_link_for_folder(folder)):
+            return True
+        return open_windows_terminal(folder)
     if claude_app_installed():
-        cmd = open_url_command(claude_link_for_folder(folder))
-        if sys.platform == "win32":
-            subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        else:
-            spawn(cmd)
+        spawn(open_url_command(claude_link_for_folder(folder)))
         return True
     claude = shutil.which("claude") or os.path.expanduser("~/.local/bin/claude")
     cmd = terminal_command([claude])
@@ -1640,6 +1716,8 @@ def start_kwin_feed(on_cursor, on_windows):
 
 
 def stop_kwin_feed():
+    if sys.platform == "win32":
+        return
     try:
         from PyQt6.QtDBus import QDBusConnection, QDBusInterface
     except ImportError:
@@ -1658,7 +1736,10 @@ def stop_kwin_feed():
 # name ("" if unknown), id], as the KWin script sends them.
 
 def desktop_kind(env=None):
-    """"kde", "gnome", "hyprland", "sway", "wayland" (another compositor) or "x11"."""
+    """"windows", "kde", "gnome", "hyprland", "sway", "wayland" (another compositor)
+    or "x11"."""
+    if env is None and sys.platform == "win32":
+        return "windows"
     env = os.environ if env is None else env
     if not env.get("WAYLAND_DISPLAY"):
         return "x11"
@@ -1930,9 +2011,40 @@ class PolledFeed(QObject):
             self.pet.windows_changed(rows)
 
 
+def qt_screens():
+    """Each screen as win_desktop.to_logical() wants it."""
+    return [((g.left(), g.top()), sc.devicePixelRatio(), (g.width(), g.height()))
+            for sc in QApplication.screens() for g in [sc.geometry()]]
+
+
+def windows_rows(desktop, screens=None):
+    """Windows' windows as rows, in Qt's (scaled) coordinates."""
+    screens = qt_screens() if screens is None else screens
+    return [[*win_desktop.to_logical(*r[:4], screens), *r[4:]] for r in desktop.windows()]
+
+
+class WindowsFeed(PolledFeed):
+    """The polled feed on Windows, which also keeps him above the taskbar and
+    other always-on-top windows whenever another window comes to the front."""
+
+    def __init__(self, pet, desktop):
+        super().__init__(pet, lambda: windows_rows(desktop))
+        self.desktop, self._front = desktop, None
+
+    def poll(self):
+        front = self.desktop.foreground()
+        if front != self._front and QApplication.activePopupWidget() is None:   # never over his menu
+            self._front = front
+            if self.pet.isVisible():
+                self.desktop.keep_on_top(int(self.pet.winId()))
+        super().poll()
+
+
 def start_polled_feed(pet, kind=None):
-    """Hyprland, Sway or X11: a feed that asks. None elsewhere, or if it can't."""
+    """Windows, Hyprland, Sway or X11: a feed that asks. None elsewhere, or if it can't."""
     kind = kind or desktop_kind()
+    if kind == "windows" and sys.platform == "win32":
+        return WindowsFeed(pet, win_desktop.Desktop())
     if kind == "hyprland" and hypr_socket():
         path = hypr_socket()
 
@@ -2166,11 +2278,29 @@ def plasma_desktop_icons(config=PLASMA_CONFIG, desktop=None, screens=None):
 _icons_cache = {"at": -1e9, "icons": []}
 
 
+def windows_desktop_icons(raw, screens=None):
+    """win_desktop.desktop_icons()'s answer as [(name, QRect, is a folder)]."""
+    screens = qt_screens() if screens is None else screens
+    return [(name, QRect(*win_desktop.to_logical(*rect, screens)), is_dir) for name, rect, is_dir in raw]
+
+
+def _read_windows_icons():
+    _icons_cache["raw"] = win_desktop.desktop_icons()
+
+
 def desktop_icons():
-    """Plasma's desktop icons, re-read at most every 30 s (you may move them)."""
+    """The desktop's icons (Plasma's, or Windows'), re-read at most every 30 s
+    (you may move them)."""
     if os.environ.get("CLAWD_NO_DESKTOP_ICONS"):
         return []
     now = time.monotonic()
+    if sys.platform == "win32":
+        # asked on a thread of its own: a call to Explorer made from here would
+        # let timers run in the middle of one of his steps
+        if now - _icons_cache["at"] > 30:
+            _icons_cache["at"] = now
+            threading.Thread(target=_read_windows_icons, daemon=True).start()
+        return windows_desktop_icons(_icons_cache.get("raw", []))
     if now - _icons_cache["at"] > 30:
         _icons_cache["at"] = now
         _icons_cache["icons"] = plasma_desktop_icons()
@@ -2400,7 +2530,7 @@ class DropCatcher(QWidget):
 
 # ── The pet ─────────────────────────────────────────────────────────
 
-class ClawdPet(QWidget):
+class ClawdPet(playtime.PlayScenes, QWidget):
     """
     Behaviours are generators: each one says what to show (and how fast he
     is moving) and yields how many milliseconds to hold it. advance() runs
@@ -2411,6 +2541,7 @@ class ClawdPet(QWidget):
         super().__init__()
         self.sp = sprites
         self.settings = settings
+        self.fun = playtime.Playtime(self, PLAYTHINGS_FILE, lambda: screen_areas())
         self.iw, self.ih = sprites.iw, sprites.ih
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint
                             | Qt.WindowType.WindowStaysOnTopHint
@@ -2481,6 +2612,8 @@ class ClawdPet(QWidget):
         self.lift = 0                  # sprite px he's drawn above his feet line (sitting in his cloud)
         self.layers = {}               # props he holds or wears: name -> (x, y) in sprite px from home
         self.front = None              # the cloud he sits in, drawn over his legs
+        self.bed = None                # in bed: None, "" (not covered yet) or the quilt over him
+        self._last_pick = None         # the last thing he chose to do on his own
         self.frame = ("pose", "idle", False)
         self.action = None
         self.manual = False
@@ -2549,6 +2682,9 @@ class ClawdPet(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._on_timer)
         self.timer.start(TICK_MS)
+        self.follower = QTimer(self)           # asks where the pointer is, fast, while he's on it
+        self.follower.setTimerType(Qt.TimerType.PreciseTimer)
+        self.follower.timeout.connect(self._follow_pointer)
 
     # ── Geometry ──────────────────────────────────────────────────
 
@@ -2567,6 +2703,7 @@ class ClawdPet(QWidget):
                 if head is not None:
                     top = max(top, hy - head[1] + hat_up)
         top = max(top, -BOTTLE_UP[1] + 5 + 4)   # a water bottle held up high, mid-hop, splashing
+        bottom = max(bottom, self.ih + PEEK_ROOM)
         s = self.scale
         # Room beside him for an icon he's inspecting and the magnifying glass
         # going over it (the window is click-through outside what's drawn).
@@ -2663,6 +2800,7 @@ class ClawdPet(QWidget):
     def windows_changed(self, rows):
         self.wake()
         self._windows_changed(rows)
+        self.fun.windows_changed()
 
     def _windows_changed(self, rows):
         """KWin's window list changed: ride along with the window he's on, and
@@ -2788,6 +2926,8 @@ class ClawdPet(QWidget):
             self.start("idle")
 
     def set_scale(self, scale):
+        if self._true_scale:                    # picked in the middle of a party: your size wins
+            self.start("idle")
         left, _ = self.box_span()
         bottom = self._feet()
         self.scale = scale
@@ -2802,6 +2942,7 @@ class ClawdPet(QWidget):
         self.save()
 
     def save(self):
+        self.fun.save()
         if self.settings is None:
             return
         self.settings.setValue("scale", self._true_scale or self.scale)
@@ -2817,6 +2958,12 @@ class ClawdPet(QWidget):
         socket, petting): Claude Code events wait for it to finish."""
         if self._leaving and action != "farewell":
             return                              # on his way out: nothing else now
+        self.fun.interrupted(action)            # whatever he was holding, put down
+        if self._true_scale:                    # a party cut short: back to your size
+            self._resize_in_place(self._true_scale)
+            self._true_scale = None
+        under = self._support() if manual and self.scripted and self.action in ("climb_wall", "ceiling") else None
+        aloft = under is not None and self._feet() < under[0] - 4 * self.scale
         self.manual = manual
         if manual:
             self._last_activity = self.now
@@ -2841,6 +2988,9 @@ class ClawdPet(QWidget):
             self.particles = [q for q in self.particles if q["kind"] in keep]
         self.action = action
         self.script = getattr(self, "_act_" + action)(**kw)
+        if aloft:                               # asked from up the screen: down first, then that
+            self.script = self._down_then(self.script)
+            self.scripted = True                # held there until the descent takes over
         self.wait = 0.0
         self.wake()
 
@@ -2895,6 +3045,7 @@ class ClawdPet(QWidget):
         off = set(self.prefs["scenes_off"])
         lively = self.prefs["activity"] == "lively"
         drowsy = self.now - self._last_activity > WIND_DOWN and not lively
+        nonstop = self.prefs["activity"] == "nonstop"
         if self.prefs["quiet"]:                    # keeps to himself: a nap at most
             return "sleep" if drowsy and "sleep" not in off and random.random() < 0.3 else "idle"
         weights = self._scene_weights(drowsy)
@@ -2904,10 +3055,20 @@ class ClawdPet(QWidget):
                     weights[k] *= 0.3
             weights["sleep"] = max(weights.get("sleep", 0), 6 if lively else 20)
             weights["yawn"] = 10
+        if nonstop:                      # more variety: real naps, a coffee now and then
+            weights["sleep"] = max(weights.get("sleep", 0), 60 if drowsy else 8)
+            weights["yawn"] = max(weights.get("yawn", 0), 3)
+            if self._window_under() is None:
+                weights["coffee"] = 3
+        if self.fun.live:                # the garden, toys, music and his mood
+            weights = self.fun.adjust(weights)
         weights = {k: v for k, v in weights.items() if v > 0 and (k not in off or k in ("hop_down", "climb_down"))}
+        if nonstop and len(weights) > 1:
+            weights.pop(self._last_pick if self._last_pick != "sleep" else None, None)    # not twice running
         if not weights:
             return "idle"
-        return random.choices(list(weights), weights=list(weights.values()))[0]
+        self._last_pick = random.choices(list(weights), weights=list(weights.values()))[0]
+        return self._last_pick
 
     def _scene_weights(self, drowsy):
         weights = dict(WEIGHTS)
@@ -2919,6 +3080,10 @@ class ClawdPet(QWidget):
             if self._jump_target() is not None:
                 weights["window_jump"] = 14             # across to the next one
             return weights
+        weights["taskbar"] = 9
+        if self._open_edge() is not None:
+            weights["climb_wall"] = 8
+            weights["ceiling"] = 8
         if self._window_target() is not None:
             weights["perch_window"] = 10
         if self._climb_target() is not None:
@@ -3018,6 +3183,7 @@ class ClawdPet(QWidget):
             self._watch_cursor()
             self._maybe_grab(dt)
         self._age_particles(dt)
+        self.fun.tick(dt)
         if (int(self.x), int(self.y)) != (self.pos().x(), self.pos().y()):
             self.move(int(self.x), int(self.y))
             self.counts["moves"] += 1
@@ -3171,6 +3337,8 @@ class ClawdPet(QWidget):
     def listen(self, path=None):
         """Accept messages from clawd_hook.py (and play/status commands)."""
         path = path or socket_path()
+        if sys.platform == "win32":
+            path = clawd_hook.pipe_name(path)
         QLocalServer.removeServer(path)
         self.server = QLocalServer(self)
         self.server.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
@@ -3237,7 +3405,12 @@ class ClawdPet(QWidget):
                  self.catcher.isVisible()],
                 "at": [self.pos().x(), self.pos().y(), self.width(), self.height()],
                 "claude": self.prefs["claude"], "quiet": self.prefs["quiet"], "dangling": self._dangling,
-                "reminding": self.reminding, "counts": dict(self.counts)}
+                "reminding": self.reminding, "counts": dict(self.counts),
+                "mood": self.fun.current_mood(), "clear": self.fun.desktop_clear(), "music": self.fun.music,
+                "energy": self.fun.ear.energy(), "song": self.fun.song is not None,
+                "focus": self.fun.focus_left(),
+                "things": sorted(n for n, t in self.fun.things.items() if t.isVisible()),
+                "bubble": self.fun.bubble_report()}
 
     def claude_event(self, msg):
         self.last_message = msg
@@ -3252,7 +3425,9 @@ class ClawdPet(QWidget):
         s["seen"] = self.now
         if msg.get("project"):
             s["project"] = str(msg["project"])[:40]          # its folder's name, for the status bubble
-        if ev in BUSY_EVENTS:
+        # SubagentStop starts no work: Claude Code runs helpers of its own after a
+        # turn's Stop, and nothing would follow to stop him typing again
+        if ev in BUSY_EVENTS and ev != "SubagentStop":
             if s["state"] != "busy":
                 s["since"] = self.now
             s["state"] = "busy"
@@ -3270,6 +3445,7 @@ class ClawdPet(QWidget):
         elif ev in ("Stop", "StopFailure"):
             if ev == "Stop" and s["state"] != "idle":
                 self.celebrate = self.now - s["since"]
+                self.fun.worked(self.celebrate)
             if s["state"] != "idle":
                 s["done_at"], s["failed"] = self.now, ev == "StopFailure"   # listed as done for a while
             s["state"] = "idle"
@@ -3315,6 +3491,7 @@ class ClawdPet(QWidget):
 
     def play(self, action):
         """Something you asked for (menu or socket): runs to the end."""
+        self.fun.interacted()
         if action in ("work", "attention"):
             self.start(action, manual=True, demo=True)
         elif action in REMINDERS:
@@ -3366,6 +3543,7 @@ class ClawdPet(QWidget):
     def _petting(self, dt):
         petting = self.now < self._petting_until
         if petting:
+            self.fun.petted(dt)
             self._pet_ms += dt
             if self.now - self._last_heart > 320:
                 self._last_heart = self.now
@@ -3495,7 +3673,8 @@ class ClawdPet(QWidget):
                      img.width() * s, img.height() * s)
 
     def _extras(self):
-        """His hat, props, then the cloud in front of him, as (image, rect)."""
+        """His hat, props, then what's in front of him (the cloud, the quilt and
+        rail of his bed), as (image, rect)."""
         out = [(self.sp.props[n], self._prop_rect(self.sp.props[n], x, y)) for n, (x, y) in self.layers.items()]
         hat = self._hat_image()
         if hat is not None:
@@ -3503,7 +3682,17 @@ class ClawdPet(QWidget):
         if self.front is not None:
             cloud = self.sp.props["cloud"]
             out.append((cloud, self._prop_rect(cloud, *self.front)))
-        return out
+        if self.bed is not None:
+            out += [self._bed_piece(n) for n in (self.bed, "bed_rail") if n]
+        return out + self.fun.worn_pieces()
+
+    def _bed_piece(self, name):
+        img = self.sp.props[name]
+        return img, self._prop_rect(img, *self.sp.bed_at[name])
+
+    def _behind(self):
+        """What's drawn behind him: the back of his bed."""
+        return [] if self.bed is None else [self._bed_piece("bed_back")]
 
     # ── Hats ──────────────────────────────────────────────────────
 
@@ -3642,7 +3831,7 @@ class ClawdPet(QWidget):
     def _hat_image(self):
         key = self._hat_key()
         self._hat_on = self._hat_turned = False
-        if key is None:
+        if key is None or self.fun.headphones or self.frame[1].startswith(("upside_", "ceil_")):
             return None
         frames, (ax, ay) = self.sp.hats[key[0]]
         img = frames[key[1]]
@@ -3671,8 +3860,8 @@ class ClawdPet(QWidget):
     def _refresh(self):
         """Repaint (and re-shape the window) only when something visible changed."""
         extras = self._extras()
-        rects = tuple((r.x(), r.y(), r.width(), r.height()) for _, r in extras)
-        state = (self.frame, self.lift, self._hat_key(), round(self._hat_alpha * 8), rects,
+        rects = tuple((r.x(), r.y(), r.width(), r.height()) for _, r in self._behind() + extras)
+        state = (self.frame, self.bed, self.lift, self._hat_key(), round(self._hat_alpha * 8), rects,
                  tuple((q["kind"], int(q["x"]), int(q["y"]), self._fade(q)) for q in self.particles))
         if state == self._shown:
             return
@@ -3734,6 +3923,8 @@ class ClawdPet(QWidget):
 
     def paint(self, p):
         at, pm = self._frame_pos(self.frame), self._pixmap(self.frame)
+        for img, r in self._behind():
+            p.drawImage(r, img)
         p.drawPixmap(at, pm)
         extras = self._extras()
         for k, (img, r) in enumerate(extras):
@@ -3838,7 +4029,7 @@ class ClawdPet(QWidget):
         speed = speed or (TRIP_SPEED if far else WALK_SPEED)
         tempo = tempo or (TRIP_TEMPO if far else WALK_TEMPO)
         direction = 1 if target > self.box_span()[0] else -1
-        self.vx = direction * speed * self.scale
+        self.vx = direction * speed * self.fun.pace() * self.scale
         steps = self._loop("walk", mirror=direction < 0, tempo=tempo)
         while self.vx and (target - self.box_span()[0]) * direction > 0:
             yield next(steps)
@@ -4496,6 +4687,20 @@ class ClawdPet(QWidget):
             proc.kill()
             proc.waitForFinished(500)
 
+    def watch_wallpaper_windows(self, state=win_desktop.wallpaper_state, every=3000):
+        """On Windows: look every few seconds for a new picture (yours, or a
+        slideshow's next one)."""
+        self._wall_state, self._wall_last = state, state()
+        self._wall_poll = QTimer(self)
+        self._wall_poll.timeout.connect(self._check_wallpaper)
+        self._wall_poll.start(every)
+
+    def _check_wallpaper(self):
+        now = self._wall_state()
+        if now != self._wall_last:
+            self._wall_last = now
+            self.wallpaper_changed()
+
     def watch_wallpaper(self, path=PLASMA_DESKTOP_RC):
         """Be ready for the wallpaper changing: slideshows on the clock, and
         Plasma's config for a picture you set yourself."""
@@ -4624,9 +4829,9 @@ class ClawdPet(QWidget):
 
     def _take_in(self, key, old, new):
         """How he takes a change to his settings."""
-        if key == "activity" and new in ("lively", "calm"):
+        if key == "activity" and new in ("nonstop", "lively", "calm"):
             yield from self._reading_props(False)
-            if new == "lively":                             # yes!
+            if new in ("lively", "nonstop"):                # yes!
                 a = self.sp.anims["dance"]
                 yield from self._play("dance", range(a.loop[0], a.loop[1] + 1))
             else:                                           # a big, slow stretch
@@ -4683,6 +4888,22 @@ class ClawdPet(QWidget):
         gx, gy = self._grip_in_window(key)
         return x + self.grip_offset[0] - gx, y + self.grip_offset[1] - gy
 
+    def _chase_pointer(self):
+        """Leaping for the pointer or hanging off it: where the desktop doesn't
+        report it (so he has to ask), ask at the screen's own rate. The usual ten
+        times a second left him jumping from one old spot to the next."""
+        if self._poll_cursor and self._reported_at < 0 and not self.follower.isActive():
+            screen = QApplication.screenAt(QCursor.pos()) or QApplication.primaryScreen()
+            self.follower.start(max(4, int(1000 / max(30.0, screen.refreshRate()))))
+
+    def _follow_pointer(self):
+        if not (self._dangling or self.action == "grab"):
+            self.follower.stop()
+            return
+        p = QCursor.pos()
+        if self.cursor is None or (p.x(), p.y()) != self.cursor[:2]:
+            self.cursor_moved(p.x(), p.y())
+
     def _place_on_pointer(self):
         if self.cursor is not None:
             self.x, self.y = self._pointer_spot()
@@ -4699,7 +4920,7 @@ class ClawdPet(QWidget):
         up to on his own). Hanging around near him, it often does: one chance
         each time it comes by, and not again for a while."""
         c = self.cursor
-        if (c is None or self.airborne or self.scripted or self.lift or self.offscreen or self.dragging
+        if (c is None or self.airborne or self.scripted or (self.lift and self.bed is None) or self.offscreen or self.dragging
                 or not self.prefs["grab"] or not self.sp.dangle_drawn):
             self._linger = 0.0
             return
@@ -4754,6 +4975,7 @@ class ClawdPet(QWidget):
     def _leap_to_pointer(self):
         """Up to the pointer, homing in on it if it moves, arms up."""
         self.scripted = True
+        self._chase_pointer()
         x0, y0 = self.x, self.y
         catch = ("anim", "dangle", STRAIGHT, False)
         tx, ty = self._pointer_spot(catch)
@@ -4773,6 +4995,7 @@ class ClawdPet(QWidget):
 
     def _dangle(self):
         self._dangling, self._release = True, False
+        self._chase_pointer()
         self.scripted = True
         self._swing = self._swing_v = 0.0
         s = self.scale
@@ -5403,16 +5626,66 @@ class ClawdPet(QWidget):
         night = self.prefs["day_cycle"] and self.is_night()
         if night:
             yield from self._stretch()             # nightcap on, a big yawn, then off he goes
+        yield from self._to_bed()
         self.pose("blink")
         end, t, n = random.uniform(60_000, 180_000) if night else random.uniform(20000, 60000), 0.0, 0
         while t < end:
             n += 1
+            if self.bed:                           # the quilt rises and falls as he breathes
+                self.bed = "bed_quilt_up" if n % 2 else "bed_quilt"
             x, y = self._z_spot()
-            self._emit("z_big" if n % 2 else "z_small", x, y, vx=0.7, vy=-2.0, life=3000)
+            self._emit("z_big" if n % 2 else "z_small", x, y - self.lift, vx=0.7, vy=-2.0, life=3000)
             yield 1300
             t += 1300
+        yield from self._out_of_bed()
         self.pose("idle")
         yield 400
+
+    def _bed_sparkles(self):
+        for x in (-8, 10, 29):
+            self._emit("spark", x, 4.0, vy=-5, life=600)
+
+    def _to_bed(self):
+        """Make room, conjure up the bed, hop in and pull the quilt up. Where
+        there isn't room for it (a narrow window), he naps without."""
+        if not self.fun.bed_ok():            # the bed is a desktop thing
+            return
+        reach = BED_REACH * self.scale
+        room_l, room_r = self._room()
+        if room_l + room_r < 2 * reach:
+            return
+        left = self.box_span()[0]
+        if room_l < reach:
+            yield from self._walk_to(left + reach - room_l)
+        elif room_r < reach:
+            yield from self._walk_to(left - (reach - room_r))
+        self.pose("idle")
+        self.bed = ""
+        self._bed_sparkles()
+        yield 600
+        self.pose("happy")
+        for lift in (4, 5, 4, BED_LIFT):
+            self.lift = lift
+            yield 90
+        yield 250
+        self.pose("blink")
+        for quilt in ("bed_quilt_low", "bed_quilt"):
+            self.bed = quilt
+            yield 280
+
+    def _out_of_bed(self):
+        if self.bed is None:
+            return
+        self.bed = "bed_quilt_low"
+        yield 280
+        self.bed = ""
+        self.pose("happy")
+        for lift in (4, 5, 3, 0):
+            self.lift = lift
+            yield 90
+        yield 300
+        self._bed_sparkles()
+        self.bed = None
 
     def _z_spot(self):
         """Where his Z's start: off his right shoulder, clear of any hat."""
@@ -6091,6 +6364,156 @@ class ClawdPet(QWidget):
         # Clawd-Jumping's landing: squash, wobble, back to standing
         yield from self._play("jump", range(8, len(self.sp.anims["jump"].frames)))
 
+    # ── Round the screen ──────────────────────────────────────────
+
+    def _down_then(self, script):
+        yield from self._come_down()
+        yield from script
+
+    def _open_edge(self):
+        """The nearer side of his screen with no screen beyond it (-1 left,
+        1 right), or None."""
+        geo = self.screen_geometry()
+        left, right = self.box_span()
+        sides = [(gap, side) for side, beyond, gap in
+                 ((-1, geo.left() - 5, left - geo.left()),
+                  (1, geo.left() + geo.width() + 5, geo.left() + geo.width() - right))
+                 if area_at(beyond, self._mid()) is None]
+        return min(sides)[1] if sides else None
+
+    def _up_the_edge(self, side, goal):
+        """To that side of the screen and straight up it, feet on the edge,
+        until his feet are at `goal`. False if he couldn't get to it."""
+        s = self.scale
+        geo = self.screen_geometry()
+        box = geo.left() if side < 0 else geo.left() + geo.width() - self.iw * s
+        yield from self._walk_to(box)
+        if abs(self.box_span()[0] - box) > 4 * s:
+            return False
+        self.set_box_left(box)
+        self.pose("look_l" if side < 0 else "look_r")       # sizing it up
+        yield 450
+        self.scripted = True
+        a = self.sp.anims["wall_up"]
+        speed = max(CLIMB_SPEED * s, (self._feet() - goal) / LADDER_TIME)
+        tempo = WALK_TEMPO * WALK_SPEED * s / speed
+        self.show_frame("jump", 1)                           # a crouch, and onto the wall
+        yield 120
+        i = 0
+        while self._feet() > goal:
+            self.show_frame("wall_up", i % len(a.frames), side < 0)
+            t = 0.0
+            while t < a.ms[i % len(a.frames)] * tempo and self._feet() > goal:
+                yield TICK_MS
+                t += TICK_MS
+                self.y -= min(speed * TICK_MS / 1000, self._feet() - goal)
+            i += 1
+        return True
+
+    def _act_climb_wall(self):
+        """Part of the way up the side of the screen, a look round from there,
+        and off it: floating down."""
+        yield from self._get_down()
+        side = self._open_edge()
+        if side is None:
+            yield from self._shrug()
+            return
+        geo = self.screen_geometry()
+        goal = geo.top() + geo.height() * random.uniform(0.3, 0.5)
+        if not (yield from self._up_the_edge(side, goal)):
+            return
+        a = self.sp.anims["wall_up"]
+        for _ in range(random.randint(2, 3)):                # hanging on, having a look
+            self.show_frame("wall_up", 0, side < 0)
+            yield random.uniform(900, 1700)
+            for i in range(len(a.frames)):                   # shifting his grip
+                self.show_frame("wall_up", i, side < 0)
+                yield a.ms[i]
+        yield from self._come_down(-side * 14 * self.scale, -8 * self.scale)
+
+    def _act_ceiling(self, stay=None):
+        """Up the side of the screen, along its top upside down, a good long
+        hang there looking about, then he lets go."""
+        yield from self._get_down()
+        side = self._open_edge()
+        if side is None:
+            yield from self._shrug()
+            return
+        s = self.scale
+        geo = self.screen_geometry()
+        if not (yield from self._up_the_edge(side, geo.top() + self.sp.anims["wall_up"].h * s)):
+            return
+        self.y = geo.top() - self.home_px.y()                # swung round onto the top
+        self.pose("upside_happy")
+        yield 400
+        target = geo.left() + geo.width() * random.uniform(0.3, 0.7) - self.iw * s / 2
+        way = 1 if target > self.box_span()[0] else -1
+        a = self.sp.anims["ceil_walk"]
+        i = 0
+        while (target - self.box_span()[0]) * way > 0:
+            self.show_frame("ceil_walk", i % len(a.frames), way < 0)
+            t = 0.0
+            while t < a.ms[i % len(a.frames)] * WALK_TEMPO:
+                yield TICK_MS
+                t += TICK_MS
+                self.x += way * min(WALK_SPEED * s * TICK_MS / 1000, abs(target - self.box_span()[0]))
+            i += 1
+        middle, t = self.x, 0.0
+        stay = random.uniform(9000, 18000) if stay is None else stay
+        while t < stay:                                      # swaying gently, upside down
+            self.pose(random.choice(("upside_idle", "upside_idle", "upside_look_l", "upside_look_r",
+                                     "upside_happy")))
+            hold = random.uniform(900, 2200)
+            u = 0.0
+            while u < hold:
+                if u > hold - 130:
+                    self.pose("upside_blink")
+                yield TICK_MS
+                u += TICK_MS
+                self.x = middle + 1.5 * s * math.sin((t + u) / 420)
+            t += hold
+        self.x = middle
+        self.show_frame("jump", 2)                           # whee
+        for k in range(3):
+            self._emit("spark", 6 + 6 * k, -4, vy=-5, life=600)
+        yield from self._come_down()
+
+    def _act_taskbar(self):
+        """Along to somewhere over the taskbar, a lean over the edge, and a good
+        look at what's down there through the magnifying glass."""
+        yield from self._get_down()
+        s = self.scale
+        geo = self.screen_geometry()
+        yield from self._walk_to(geo.left() + geo.width() * random.uniform(0.3, 0.7) - self.iw * s / 2)
+        self.raise_()                                        # he'll be reaching over it
+        self.pose("idle")
+        yield 300
+        self.pose("look_d")
+        yield 600
+        for lean in (-1, -2, -3):
+            self.lift = lean
+            yield 110
+        self._emit("question", self.iw, -6, vy=-1.5, life=1400)
+        yield 900
+        side, low = (self.iw - 3, 6), 12
+        yield from self._move_layer("magnifier", side, (13, low), 6, 60)
+        for x in (1, 12, 5):                                 # going over it
+            yield from self._move_layer("magnifier", self.layers["magnifier"], (x, low), 14, 60)
+            self.pose("blink")
+            yield 120
+            self.pose("look_d")
+            yield 500
+        self._emit("excl", 11, -8, vy=-2, life=900)          # aha
+        yield 600
+        yield from self._move_layer("magnifier", self.layers["magnifier"], side, 6, 60)
+        del self.layers["magnifier"]
+        for lean in (-2, -1, 0):
+            self.lift = lean
+            yield 110
+        self.pose("happy")
+        yield 800
+        self.pose("idle")
+
     # ── Desktop icons ─────────────────────────────────────────────
 
     def _icons_here(self):
@@ -6260,8 +6683,16 @@ class ClawdPet(QWidget):
             c, d = a.outro
             yield from self._play("cloud", range(c, d + 1))
 
+    def _leave_bed(self):
+        """Out of bed at once (woken, or something else to do): it's gone."""
+        if self.bed is not None:
+            self.bed, self.lift = None, 0       # on the floor: no drop to fall
+
     def _leave_cloud(self):
         """Stop sitting in the cloud without moving on screen."""
+        self._leave_bed()
+        if self.lift < 0:
+            self.lift = 0                       # up from peering over the taskbar
         if self.lift:
             self.y -= self.lift * self.scale
             self.lift = 0
@@ -6465,7 +6896,10 @@ class ClawdPet(QWidget):
             self.dragging = True
             self.airborne = False
             self.vx = self.vy = 0.0
+            was = self.scale
             self.start("held")
+            if self.scale != was:               # shrunk from party size: still held by the same spot
+                self._grab = self._grab * (self.scale / was)
         if self.dragging:
             self.x, self.y = pos.x() - self._grab.x(), pos.y() - self._grab.y()
             self.move(int(self.x), int(self.y))
@@ -6486,6 +6920,8 @@ class ClawdPet(QWidget):
             vx = max(-limit, min(limit, (p1.x() - p0.x()) / dt))
             vy = max(-limit, min(limit, (p1.y() - p0.y()) / dt))
             self.drop(vx, vy)
+            if abs(vx) + abs(vy) > 150 * self.scale:
+                self.fun.thrown()                       # a real throw, not just put down
         elif self._dangling:
             self._release = True
         elif self.reminding and on_button:
@@ -6495,6 +6931,8 @@ class ClawdPet(QWidget):
             if self.frame[0] == "pose":
                 button = next((q for q in self.particles if q["kind"].startswith("done_button")), None)
                 self.pose("look_l" if button is not None and button["x"] < 0 else "look_r")
+        elif not self.airborne and self.fun.clicked():
+            pass                                   # taking his flower, or finding him
         elif not self.airborne:
             waking = self.action == "sleep"
             kind = self.click_kind()
@@ -6648,6 +7086,17 @@ class ClawdPet(QWidget):
         stop_kwin_feed()
         self.stop_watching_wallpaper()
         cmd = restart_command()
+        if sys.platform == "win32":
+            # Windows can't replace a process in place: stop listening (or the new
+            # one would find us and bow out), start it, and go
+            if self.server is not None:
+                self.server.close()
+            win_desktop.reset_dll_search()
+            subprocess.Popen(cmd, env=env_for_restart())
+            if getattr(self, "tray", None) is not None:
+                self.tray.hide()
+            QApplication.quit()
+            return
         os.execve(cmd[0], cmd, env_for_restart())
 
     # ── Drag and drop ─────────────────────────────────────────────
@@ -6658,7 +7107,7 @@ class ClawdPet(QWidget):
             return None
         for url in mime.urls():
             if url.isLocalFile():
-                path = url.toLocalFile().rstrip("/") or "/"
+                path = os.path.normpath(url.toLocalFile() or "/")
                 return path if os.path.isdir(path) else os.path.dirname(path)
         return None
 
@@ -6752,6 +7201,8 @@ class ClawdPet(QWidget):
             return False
         if key == "activity":
             return value in ACTIVITY
+        if key == "music_style":
+            return value in playtime.MUSIC_STYLES
         if key == "hat":
             return value in ("auto", "none") or value in HATS
         if key in ("break_every", "water_every"):
@@ -6789,7 +7240,9 @@ class ClawdPet(QWidget):
         m.addAction("Claude Code in a terminal").triggered.connect(lambda _=False: self.launch_terminal())
         m.addAction("Open claude.ai").triggered.connect(lambda _=False: open_claude_web())
         m.addSeparator()
-        play = m.addMenu("Play")
+        self.fun.menus(m, StayOpenMenu)
+        play = StayOpenMenu("Play", m)        # stays up: try one thing after another
+        m.addMenu(play)
         for group in (ACTIONS, AROUND_THE_DESKTOP, POINTER_SCENES, TIME_SCENES, CLAUDE_PREVIEWS, COMING_AND_GOING):
             if play.actions():
                 play.addSeparator()
@@ -6839,7 +7292,29 @@ class ClawdPet(QWidget):
         if self._leaving:
             return
         self._menu = self.fill_menu(QMenu(self))
+        if sys.platform == "win32":     # he never takes the focus, so his menu does: a click elsewhere closes it
+            QTimer.singleShot(0, self._menu.activateWindow)
         self._menu.exec(e.globalPos())
+
+
+class StayOpenMenu(QMenu):
+    """A menu that stays up after you pick from it. A click anywhere else, or
+    Esc, closes it."""
+
+    def mouseReleaseEvent(self, e):
+        if not self._pick(self.actionAt(e.position().toPoint())):
+            super().mouseReleaseEvent(e)
+
+    def keyPressEvent(self, e):
+        enter = e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
+        if not (enter and self._pick(self.activeAction())):
+            super().keyPressEvent(e)
+
+    def _pick(self, act):
+        if act is None or not act.isEnabled() or act.isSeparator() or act.menu() is not None:
+            return False
+        act.trigger()
+        return True
 
 
 class SettingsDialog(QDialog):
@@ -6851,14 +7326,16 @@ class SettingsDialog(QDialog):
         self.checks, self.scenes, self.spins = {}, {}, {}
         self.setWindowTitle("Clawd settings")
         self.setWindowIcon(tray_icon(pet.sp))
-        root = QVBoxLayout(self)
+        body = QWidget()                      # scrolls: it's taller than a small screen
+        root = QVBoxLayout(body)
 
         box = QGroupBox("How he behaves")
         grid = QGridLayout(box)
         grid.addWidget(QLabel("Activity"), 0, 0)
         self.activity = QComboBox()
         for key, label in (("calm", "Calm: long rests between scenes"), ("normal", "Normal"),
-                           ("lively", "Lively: always up to something")):
+                           ("lively", "Lively: always up to something"),
+                           ("nonstop", "Non-stop: doing something, or asleep")):
             self.activity.addItem(label, key)
         self.activity.setCurrentIndex(max(0, self.activity.findData(pet.prefs["activity"])))
         self.activity.currentIndexChanged.connect(
@@ -6885,6 +7362,26 @@ class SettingsDialog(QDialog):
                 cb.toggled.connect(lambda on, k=key: self._scene(k, on))
                 grid.addWidget(cb, row, col)
                 self.scenes[key] = cb
+        root.addWidget(box)
+
+        box = QGroupBox("Playtime")
+        lay = QVBoxLayout(box)
+        lay.addWidget(self._check("garden", "A flower bed on the desktop"))
+        lay.addWidget(self._check("visitors", "Butterflies, bees, snails and rain on the garden"))
+        lay.addWidget(self._check("moods", "Moods (a little bubble when he's bored or grumpy)"))
+        lay.addWidget(self._check("music", "Headphones on and dancing when something's playing"))
+        lay.addWidget(self._check("battery", "Notice a low battery"))
+        lay.addWidget(self._check("songs", "Say the name of the song that's playing"))
+        row = QHBoxLayout()
+        row.addWidget(QLabel("While music plays"))
+        self.music_style = QComboBox()
+        for key, label in playtime.MUSIC_STYLES.items():
+            self.music_style.addItem(label, key)
+        self.music_style.setCurrentIndex(max(0, self.music_style.findData(pet.prefs["music_style"])))
+        self.music_style.currentIndexChanged.connect(
+            lambda _i: pet.set_pref("music_style", self.music_style.currentData()))
+        row.addWidget(self.music_style, 1)
+        lay.addLayout(row)
         root.addWidget(box)
 
         box = QGroupBox("Reactions")
@@ -6964,7 +7461,16 @@ class SettingsDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         buttons.rejected.connect(self.close)
-        root.addWidget(buttons)
+        scroll = QScrollArea()
+        scroll.setWidget(body)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        outer = QVBoxLayout(self)
+        outer.addWidget(scroll)
+        outer.addWidget(buttons)
+        want = body.sizeHint()
+        room = QApplication.primaryScreen().availableGeometry().height() - 48      # and its title bar
+        self.resize(want.width() + 48, min(want.height() + buttons.sizeHint().height() + 40, room))
 
     def _resize(self, scale):
         old = self.pet.scale
@@ -7067,7 +7573,10 @@ def main():
     else:
         pet.polled_feed = start_polled_feed(pet, kind)
     pet._poll_cursor = not (kind == "kde" and feed is not None)   # a reported pointer beats it anyway
-    if "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() and os.path.exists(PLASMA_DESKTOP_RC):
+    if kind == "windows":
+        pet.watch_wallpaper_windows()
+        pet.icon_source()                        # have the desktop's icons ready
+    elif "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "").upper() and os.path.exists(PLASMA_DESKTOP_RC):
         pet.watch_wallpaper()                    # Plasma, Wayland or X11
     elif wallpaper_monitor_command() is not None:
         pet.watch_wallpaper_command(wallpaper_monitor_command())
@@ -7094,6 +7603,15 @@ def main():
         pet.tray = tray
 
     app.aboutToQuit.connect(pet.save)
+    app.aboutToQuit.connect(pet.fun.close)
+    if kind == "windows":                        # the garden, toys, moods, music, battery
+        if pet.polled_feed is not None:
+            pet.windows_changed(windows_rows(pet.polled_feed.desktop))
+            pet.fun.raiser = pet.polled_feed.desktop.keep_on_top
+        names = win_media.NowPlaying() if win_media.NowPlaying.available() else None
+        pet.fun.start(power=win_desktop.power_status, meter=win_desktop.AudioMeter(), media=names)
+    else:
+        pet.fun.start()
     # quit cleanly (and remember where he was) on Ctrl+C or kill
     signal.signal(signal.SIGINT, lambda *_: app.quit())
     signal.signal(signal.SIGTERM, lambda *_: app.quit())

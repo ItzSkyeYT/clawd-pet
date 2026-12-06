@@ -45,14 +45,25 @@ EVENTS = {
 }
 
 
+def windows_python(which=shutil.which):
+    """A real python.exe to run the hook with: the one running this (not the
+    packaged app, and not the Microsoft Store's stand-in on the PATH)."""
+    if not getattr(sys, "frozen", False):
+        path = getattr(sys, "_base_executable", None) or sys.executable
+        if os.path.basename(path).lower() == "pythonw.exe":
+            path = os.path.join(os.path.dirname(path), "python.exe")
+        return path
+    for name in ("python", "python3", "py"):
+        path = which(name)
+        if path and "windowsapps" not in path.lower():
+            return path
+    raise OSError("no Python found to run Clawd's hook with")
+
+
 def command(hook=HOOK, platform=None):
     if (platform or sys.platform) == "win32":
-        # "python3" may be the Microsoft Store stub there: name this Python
-        # (the real one, not a venv's launcher), in double quotes and forward
-        # slashes so Git Bash and cmd both take it.
-        py = getattr(sys, "_base_executable", None) or sys.executable
-        q = lambda p: '"' + p.replace("\\", "/") + '"'
-        return q(py) + " -S " + q(hook)
+        # forward slashes and double quotes: right for Git Bash and cmd alike
+        return '"{}" -S "{}"'.format(windows_python().replace("\\", "/"), hook.replace("\\", "/"))
     return "python3 -S " + shlex.quote(hook)
 
 
@@ -89,11 +100,12 @@ def install(settings, hook=HOOK):
     return settings
 
 
-def main():
-    remove, dry = "--remove" in sys.argv, "--dry-run" in sys.argv
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    remove, dry = "--remove" in argv, "--dry-run" in argv
     current = {}
     if os.path.exists(SETTINGS):
-        with open(SETTINGS) as f:
+        with open(SETTINGS, encoding="utf-8-sig") as f:
             current = json.load(f)          # refuse to touch a file we can't parse
     updated = strip(current) if remove else install(current)
     if dry:
@@ -108,8 +120,8 @@ def main():
         shutil.copy2(SETTINGS, backup)
     # write to a temp file and swap it in, so a crash can't leave half a file
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(SETTINGS), prefix=".settings.")
-    with os.fdopen(fd, "w") as f:
-        json.dump(updated, f, indent=2)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(updated, f, indent=2, ensure_ascii=False)
         f.write("\n")
     if os.path.exists(SETTINGS):
         shutil.copymode(SETTINGS, tmp)
