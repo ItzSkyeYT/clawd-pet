@@ -1712,6 +1712,20 @@ class DesktopFeed(QObject):
         self._on_cursor, self._on_windows = on_cursor, on_windows
         self._qt_screens = qt_screens or qt_screen_rects
         self.screens = []                        # KWin's: [name, x, y, w, h]
+        self.raw_cursor = None                   # the pointer as KWin last told it (for the status)
+
+    def _qt_screen(self, kw, qt_rects):
+        """Qt's rect for KWin's screen `kw`: by name, or, where XWayland names
+        its outputs its own way (none of KWin's names there), the screen in the
+        same place counting from the top left."""
+        if kw[0] in qt_rects:
+            return qt_rects[kw[0]]
+        if len(qt_rects) != len(self.screens) or any(s[0] in qt_rects for s in self.screens):
+            return None
+        place = lambda r: (r[0], r[1])
+        ours = sorted(self.screens, key=lambda s: place(s[1:]))
+        theirs = sorted(qt_rects.values(), key=place)
+        return theirs[ours.index(kw)]
 
     def to_qt(self, x, y, name=None):
         """(x, y) in Qt's pixels, and the scale (sx, sy) there, for a point in
@@ -1719,7 +1733,7 @@ class DesktopFeed(QObject):
         kw = next((s for s in self.screens if s[0] == name), None) if name else None
         if kw is None:
             kw = next((s for s in self.screens if s[1] <= x < s[1] + s[3] and s[2] <= y < s[2] + s[4]), None)
-        qt = self._qt_screens().get(kw[0]) if kw else None
+        qt = self._qt_screen(kw, self._qt_screens()) if kw else None
         if not qt or kw[3] <= 0 or kw[4] <= 0:
             return x, y, 1.0, 1.0
         sx, sy = qt[2] / kw[3], qt[3] / kw[4]
@@ -1737,6 +1751,7 @@ class DesktopFeed(QObject):
     def Cursor(self, pos):                       # noqa: N802 (D-Bus method name)
         try:
             x, y = pos.split(",")
+            self.raw_cursor = (float(x), float(y))
             x, y, _, _ = self.to_qt(float(x), float(y))
             self._on_cursor(int(round(x)), int(round(y)))
         except ValueError:
@@ -1769,6 +1784,18 @@ def qt_screen_rects():
         g = sc.geometry()
         out[sc.name()] = (g.x(), g.y(), g.width(), g.height())
     return out
+
+
+def xwayland_scale(path=None):
+    """The scale Plasma gives X11 apps to apply themselves ("Legacy applications:
+    apply scaling themselves"), from kwinrc; None when it's left to the system."""
+    path = path or os.path.expanduser("~/.config/kwinrc")
+    try:
+        with open(path) as f:
+            m = re.search(r"^\[Xwayland\][^\[]*?^Scale=([\d.]+)", f.read(), re.M | re.S)
+        return float(m.group(1)) if m else None
+    except (OSError, ValueError):
+        return None
 
 
 def start_dbus_feed(on_cursor, on_windows):
@@ -2688,6 +2715,7 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         self._nudge_until = 0.0
         self._bits_at = None
         self.catcher = None                    # his DropCatcher, on KDE Wayland
+        self.feed = None                       # what tells him where the pointer and windows are (D-Bus)
         self._drag_over = False
         self._drag_seen = 0.0
         self._before_drag = None
@@ -3068,6 +3096,9 @@ class ClawdPet(playtime.PlayScenes, QWidget):
             self._true_scale = None
         under = self._support() if manual and self.scripted and self.action in ("climb_wall", "ceiling") else None
         aloft = under is not None and self._feet() < under[0] - 4 * self.scale
+        cut = self.dragging and action != "held"   # something else while you hold him: the drag's over
+        if cut:
+            self.dragging, self._press, self._button_down = False, None, False
         self.manual = manual
         if manual:
             self._last_activity = self.now
@@ -3095,6 +3126,9 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         if aloft:                               # asked from up the screen: down first, then that
             self.script = self._down_then(self.script)
             self.scripted = True                # held there until the descent takes over
+        elif cut and action not in ("fall", "come_down", "farewell"):
+            self.airborne, self.vx, self.vy = True, 0.0, 0.0
+            self.script = self._fall_then(self.script)    # down from where you had him first
         self.wait = 0.0
         self.wake()
 
@@ -3523,7 +3557,17 @@ class ClawdPet(playtime.PlayScenes, QWidget):
                 "energy": self.fun.ear.energy(), "song": self.fun.song is not None,
                 "focus": self.fun.focus_left(),
                 "things": sorted(n for n, t in self.fun.things.items() if t.isVisible()),
-                "bubble": self.fun.bubble_report()}
+                "bubble": self.fun.bubble_report(),
+                "screens": self.screens_report()}
+
+    def screens_report(self):
+        """The screens as the desktop (KWin) lays them out and as Qt does, and the
+        pointer as the desktop last told it: what's needed to see why he'd miss it."""
+        feed = self.feed
+        return {"desktop": [list(s) for s in feed.screens] if getattr(feed, "screens", None) else None,
+                "qt": {name: list(r) for name, r in qt_screen_rects().items()},
+                "pointer": list(feed.raw_cursor) if getattr(feed, "raw_cursor", None) else None,
+                "xwayland_scale": xwayland_scale()}
 
     def claude_event(self, msg):
         self.last_message = msg
@@ -6483,6 +6527,10 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         yield from self._come_down()
         yield from script
 
+    def _fall_then(self, script):
+        yield from self._fall()
+        yield from script
+
     def _open_edge(self):
         """The nearer side of his screen with no screen beyond it (-1 left,
         1 right), or None."""
@@ -7002,6 +7050,14 @@ class ClawdPet(playtime.PlayScenes, QWidget):
 
     def mouseMoveEvent(self, e):
         pos = e.globalPosition().toPoint()
+        if self._press is not None and not e.buttons() & Qt.MouseButton.LeftButton:
+            # The button came up where we never heard of it (over another window,
+            # or the desktop took the release): the drag's over. Carrying on would
+            # have him follow the pointer about in whatever he does next (issue #4).
+            if self.dragging:
+                self.dragging = False
+                self.drop()                      # put down where you had him
+            self._press, self._button_down = None, False
         if self._press is None:
             self.cursor_moved(pos.x(), pos.y())  # just hovering: maybe petting him
             return
@@ -7788,6 +7844,7 @@ def main():
         feed = start_dbus_feed(pet.pointer_reported, pet.windows_changed)   # our extension reports there
     else:
         pet.polled_feed = start_polled_feed(pet, kind)
+    pet.feed = feed
     pet._poll_cursor = not (kind == "kde" and feed is not None)   # a reported pointer beats it anyway
     if kind == "windows":
         pet.watch_wallpaper_windows()

@@ -857,3 +857,93 @@ class PlayingInTheWeather(unittest.TestCase):
         self.pet.weather = None
         frames, kinds, layers = self.watch("catch_weather")
         self.assertIn("flake", kinds)                        # snow, when nothing's falling
+
+
+class OutOfBed(unittest.TestCase):
+    """Issue #4: he was carried about the screen asleep in his bed. A drag whose
+    button-up never reached him kept moving him with the pointer, whatever he
+    did next; and anything that ends his nap leaves the bed behind."""
+
+    def setUp(self):
+        random.seed(2)
+        self.pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        self.pet.show()
+        self.pet.fun.start()
+        self.pet.fun.desktop_clear = lambda: True
+        self.pet.start("idle")
+
+    def tearDown(self):
+        self.pet.fun.close()
+        self.pet.timer.stop()
+        self.pet.deleteLater()
+
+    def in_bed(self, own=False):
+        (self.pet.start if own else self.pet.play)("sleep")      # his own nap, or one from Play
+        self.assertTrue(run_ms(self.pet, 15_000, until=lambda: self.pet.bed))
+        self.assertTrue(self.pet.bed)
+
+    def on_him(self):
+        from PyQt6.QtCore import QPointF
+        left, right = self.pet.box_span()
+        return QPointF((left + right) / 2, self.pet._feet() - 10)
+
+    def mouse(self, kind, p, held=True):
+        """A press, move or release at p (on the screen); `held`: is the left button down."""
+        from PyQt6.QtCore import QEvent, QPointF, Qt
+        from PyQt6.QtGui import QMouseEvent
+        local = QPointF(p.x() - self.pet.x, p.y() - self.pet.y)
+        button = Qt.MouseButton.NoButton if kind == QEvent.Type.MouseMove else Qt.MouseButton.LeftButton
+        buttons = Qt.MouseButton.LeftButton if held else Qt.MouseButton.NoButton
+        e = QMouseEvent(kind, local, p, button, buttons, Qt.KeyboardModifier.NoModifier)
+        {QEvent.Type.MouseButtonPress: self.pet.mousePressEvent,
+         QEvent.Type.MouseMove: self.pet.mouseMoveEvent,
+         QEvent.Type.MouseButtonRelease: self.pet.mouseReleaseEvent}[kind](e)
+
+    def pick_up(self):
+        from PyQt6.QtCore import QEvent, QPointF
+        at = self.on_him()
+        self.mouse(QEvent.Type.MouseButtonPress, at)
+        self.mouse(QEvent.Type.MouseMove, at + QPointF(40, -200))
+        self.pet.advance(16)
+        self.assertEqual(self.pet.action, "held")
+        self.assertTrue(self.pet.dragging)
+        return at + QPointF(40, -200)
+
+    def test_picked_up_he_leaves_the_bed(self):
+        self.in_bed()
+        self.pick_up()
+        self.assertIsNone(self.pet.bed)
+        self.assertEqual(self.pet.lift, 0)
+
+    def test_claude_code_starting_work_leaves_the_bed_too(self):
+        self.in_bed(own=True)                     # a nap from Play finishes first, by design
+        self.pet.claude_event({"event": "UserPromptSubmit", "session": "s"})
+        self.pet.claude_event({"event": "PreToolUse", "session": "s", "tool": "Bash"})
+        self.assertTrue(run_ms(self.pet, 3000, until=lambda: self.pet.action == "work"))
+        self.assertIsNone(self.pet.bed)
+        self.assertEqual(self.pet.lift, 0)
+
+    def test_a_drag_whose_button_up_never_came_ends_at_the_next_move(self):
+        from PyQt6.QtCore import QEvent, QPointF
+        held_at = self.pick_up()
+        where = (self.pet.x, self.pet.y)
+        # the button came up somewhere he never heard of it: the next move says so
+        self.mouse(QEvent.Type.MouseMove, held_at + QPointF(300, 100), held=False)
+        self.assertFalse(self.pet.dragging)
+        self.assertIsNone(self.pet._press)
+        self.assertEqual((self.pet.x, self.pet.y), where)        # not carried off to the pointer
+        self.assertEqual(self.pet.action, "fall")                # put down where you had him
+        self.mouse(QEvent.Type.MouseMove, held_at + QPointF(-200, 50), held=False)
+        self.assertEqual((self.pet.x, self.pet.y), where)
+
+    def test_a_scene_starting_mid_drag_ends_the_drag_and_he_comes_down_first(self):
+        from PyQt6.QtCore import QEvent, QPointF
+        held_at = self.pick_up()
+        self.pet.start("sleep")                   # whatever starts something else, the drag is over
+        self.assertFalse(self.pet.dragging)
+        x = self.pet.x
+        self.mouse(QEvent.Type.MouseMove, held_at + QPointF(300, 100))
+        self.assertEqual(self.pet.x, x)           # moving the pointer about no longer carries him
+        self.assertTrue(run_ms(self.pet, 20_000, until=lambda: self.pet.bed))
+        self.assertFalse(self.pet.airborne)
+        self.assertAlmostEqual(self.pet.y, self.pet.ground_y(), delta=1)   # his bed's on the floor

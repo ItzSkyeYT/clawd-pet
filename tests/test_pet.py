@@ -4540,6 +4540,48 @@ class MixedScales(unittest.TestCase):
         self.assertAlmostEqual(lap[1], 464 + 100 * 1002 / 1000, delta=1)
         self.assertEqual(mon[4:7], [3, 0, 1])
 
+    def test_screens_named_differently_pair_up_by_place(self):
+        # an XWayland that names its outputs its own way: the same screens, left to right
+        self.QT = {"XWAYLAND1": (1920, 0, 1923, 1082), "XWAYLAND0": (0, 464, 1603, 1002)}
+        feed, got = self.feed()
+        feed.Cursor("2829,551")
+        x, y = got["cursor"][-1]
+        self.assertAlmostEqual(x, 1920 + 1229 * 1923 / 1920, delta=1)
+        self.assertAlmostEqual(y, 551 * 1082 / 1080, delta=1)
+        feed.Cursor("800,887")
+        x, y = got["cursor"][-1]
+        self.assertAlmostEqual(y, 464 + 500 * 1002 / 1000, delta=1)
+
+    def test_one_screen_scaled_differently(self):
+        # one screen at 1.25: KWin's logical pixels, XWayland's own (named its way)
+        self.KWIN, self.QT = [["DP-1", 0, 0, 1536, 864]], {"XWAYLAND0": (0, 0, 1920, 1080)}
+        feed, got = self.feed()
+        feed.Cursor("768,432")
+        self.assertEqual(got["cursor"][-1], (960, 540))
+
+    def test_status_tells_both_layouts_and_the_pointer_as_reported(self):
+        feed, got = self.feed()
+        feed.Cursor("800,887")
+        pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        pet.feed = feed
+        screens = pet.status()["screens"]
+        self.assertEqual(screens["desktop"], [["eDP-1", 0, 387, 1600, 1000], ["HDMI-A-1", 1600, 0, 1920, 1080]])
+        self.assertEqual(screens["pointer"], [800, 887])
+        self.assertIn("qt", screens)
+        self.assertIn("xwayland_scale", screens)
+        json.dumps(pet.status())                                     # it goes over the socket as JSON
+
+    def test_xwayland_scale_from_kwinrc(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "kwinrc")
+            with open(path, "w") as f:
+                f.write("[Compositing]\nScale=2\n\n[Xwayland]\nScale=1.25\nOther=x\n")
+            self.assertEqual(cp.xwayland_scale(path), 1.25)
+            with open(path, "w") as f:
+                f.write("[Compositing]\nScale=2\n")
+            self.assertIsNone(cp.xwayland_scale(path))
+            self.assertIsNone(cp.xwayland_scale(os.path.join(d, "missing")))
+
     def test_without_a_layout_nothing_changes(self):
         got = []
         feed = cp.DesktopFeed(lambda x, y: got.append((x, y)), lambda rows: None, qt_screens=lambda: self.QT)
