@@ -1713,6 +1713,7 @@ class DesktopFeed(QObject):
         self._qt_screens = qt_screens or qt_screen_rects
         self.screens = []                        # KWin's: [name, x, y, w, h]
         self.raw_cursor = None                   # the pointer as KWin last told it (for the status)
+        self.heard = 0                           # reports so far: none at all means the script never ran
 
     def _qt_screen(self, kw, qt_rects):
         """Qt's rect for KWin's screen `kw`: by name, or, where XWayland names
@@ -1741,6 +1742,7 @@ class DesktopFeed(QObject):
 
     @pyqtSlot(str)
     def Screens(self, data):                     # noqa: N802 (D-Bus method name)
+        self.heard += 1
         try:
             screens = json.loads(data)
             self.screens = [[str(s[0])] + [float(v) for v in s[1:5]] for s in screens]
@@ -1749,6 +1751,7 @@ class DesktopFeed(QObject):
 
     @pyqtSlot(str)
     def Cursor(self, pos):                       # noqa: N802 (D-Bus method name)
+        self.heard += 1
         try:
             x, y = pos.split(",")
             self.raw_cursor = (float(x), float(y))
@@ -1759,6 +1762,7 @@ class DesktopFeed(QObject):
 
     @pyqtSlot(str)
     def Windows(self, data):                     # noqa: N802
+        self.heard += 1
         try:
             rows = json.loads(data)
         except ValueError:
@@ -1798,18 +1802,45 @@ def xwayland_scale(path=None):
         return None
 
 
+FEED_NOTES = []               # what went wrong getting the desktop feed going: in the status, and said on stderr
+FEED_SILENT_AFTER = 5000      # ms: a feed that started but hasn't said a thing by then gets noted
+
+
+def feed_note(text):
+    if text not in FEED_NOTES:
+        FEED_NOTES.append(text)
+    print(f"clawd-pet: {text}", file=sys.stderr)
+
+
+def check_feed_heard(feed, who, hint=""):
+    """Noted if `feed` started but `who` (KWin, the GNOME extension) never said a thing."""
+    if feed is not None and not feed.heard:
+        feed_note(f"{who} hasn't reported the pointer or the windows in {FEED_SILENT_AFTER // 1000} s{hint}")
+
+
 def start_dbus_feed(on_cursor, on_windows):
     """Take our name on the session bus, for whatever reports the pointer and
     windows (the KWin script, the GNOME extension). The feed, or None."""
     try:
         from PyQt6.QtDBus import QDBusConnection
     except ImportError:
+        feed_note("PyQt6 has no QtDBus here, so the desktop can't tell him where the pointer and windows are")
         return None
     bus = QDBusConnection.sessionBus()
-    if not bus.isConnected() or not bus.registerService(DBUS_SERVICE):
+    if not bus.isConnected():
+        feed_note("no session D-Bus to hear the desktop on")
+        return None
+    if not bus.registerService(DBUS_SERVICE):
+        try:
+            owner = bus.interface().servicePid(DBUS_SERVICE)
+            pid = owner.value() if owner.isValid() else "?"
+        except Exception:
+            pid = "?"
+        feed_note(f"{DBUS_SERVICE} is already taken on D-Bus (by process {pid}): another Clawd?")
         return None
     feed = DesktopFeed(on_cursor, on_windows)
     if not bus.registerObject("/Pet", feed, QDBusConnection.RegisterOption.ExportAllSlots):
+        feed_note("couldn't put /Pet on D-Bus for the desktop to report to")
         return None
     return feed
 
@@ -1819,8 +1850,9 @@ def start_kwin_feed(on_cursor, on_windows):
     if desktop_kind() != "kde":
         return None
     try:
-        from PyQt6.QtDBus import QDBusConnection, QDBusInterface
+        from PyQt6.QtDBus import QDBusConnection, QDBusInterface, QDBusMessage
     except ImportError:
+        feed_note("PyQt6 has no QtDBus here, so KWin can't tell him where the pointer and windows are")
         return None
     feed = start_dbus_feed(on_cursor, on_windows)
     if feed is None:
@@ -1831,12 +1863,18 @@ def start_kwin_feed(on_cursor, on_windows):
         f.write(kwin_desktop_script())
     kwin = QDBusInterface("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", bus)
     if not kwin.isValid():
+        feed_note(f"KWin's scripting isn't on D-Bus ({kwin.lastError().message() or 'no answer'})")
         return None
     kwin.call("unloadScript", KWIN_SCRIPT)
-    args = kwin.call("loadScript", path, KWIN_SCRIPT).arguments()
+    reply = kwin.call("loadScript", path, KWIN_SCRIPT)
+    args = reply.arguments()
     if not args or not isinstance(args[0], int) or args[0] < 0:
+        feed_note(f"KWin wouldn't load his script ({reply.errorMessage() or args})")
         return None
-    QDBusInterface("org.kde.KWin", f"/Scripting/Script{args[0]}", "org.kde.kwin.Script", bus).call("run")
+    ran = QDBusInterface("org.kde.KWin", f"/Scripting/Script{args[0]}", "org.kde.kwin.Script", bus).call("run")
+    if ran.type() == QDBusMessage.MessageType.ErrorMessage:
+        feed_note(f"KWin wouldn't run his script ({ran.errorMessage()})")
+        return None
     return feed
 
 
@@ -2783,6 +2821,7 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         self._last_activity = 0.0      # last time you or Claude Code did anything
         self._poll_cursor = False
         self._reported_at = -1e9                # when the desktop last told us where the pointer is
+        self.pointer_blind = False              # Wayland: Qt can't see the pointer away from him (main sets it)
                                                 # (once it has, Qt isn't asked: it can't see over Wayland apps)
         self._polled = 0.0
         self._tracking = False
@@ -3558,7 +3597,15 @@ class ClawdPet(playtime.PlayScenes, QWidget):
                 "focus": self.fun.focus_left(),
                 "things": sorted(n for n, t in self.fun.things.items() if t.isVisible()),
                 "bubble": self.fun.bubble_report(),
-                "screens": self.screens_report()}
+                "screens": self.screens_report(), "feed": self.feed_report()}
+
+    def feed_report(self):
+        """How he hears about the desktop: which one it is, how Qt runs him, how
+        much the feed has said and what went wrong getting it going."""
+        return {"kind": desktop_kind(), "platform": QGuiApplication.platformName(),
+                "session": os.environ.get("XDG_SESSION_TYPE"), "current": os.environ.get("XDG_CURRENT_DESKTOP"),
+                "heard": getattr(self.feed, "heard", None), "sees_pointer": self.sees_pointer(),
+                "notes": list(FEED_NOTES)}
 
     def screens_report(self):
         """The screens as the desktop (KWin) lays them out and as Qt does, and the
@@ -3663,6 +3710,12 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         return CLAUDE_LINKS[self.click_kind()]
 
     # ── The pointer ───────────────────────────────────────────────
+
+    def sees_pointer(self):
+        """Does he really know where the pointer is? On Wayland XWayland only
+        sees it over his own windows, so there only the desktop's reports count:
+        hanging off one he'd lag behind it, and clicks would land on the desktop."""
+        return not self.pointer_blind or self._reported_at >= 0
 
     def pointer_reported(self, x, y):
         """The pointer, from the desktop itself (KWin, the GNOME extension,
@@ -5078,7 +5131,7 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         each time it comes by, and not again for a while."""
         c = self.cursor
         if (c is None or self.airborne or self.scripted or (self.lift and self.bed is None) or self.offscreen or self.dragging
-                or not self.prefs["grab"] or not self.sp.dangle_drawn):
+                or not self.prefs["grab"] or not self.sp.dangle_drawn or not self.sees_pointer()):
             self._linger = 0.0
             return
         if self._can_reach(c[0], c[1], GRAB_SURE_SIDE):
@@ -5107,6 +5160,9 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         (swinging, kicking his legs), and let go when he's had enough or you
         shake him off."""
         if self.cursor is None:
+            return
+        if not self.sees_pointer():                 # nothing tells him where it really is
+            yield from self._shrug()
             return
         yield from self._come_back()
         c = self.cursor
@@ -7846,6 +7902,15 @@ def main():
         pet.polled_feed = start_polled_feed(pet, kind)
     pet.feed = feed
     pet._poll_cursor = not (kind == "kde" and feed is not None)   # a reported pointer beats it anyway
+    pet.pointer_blind = sys.platform.startswith("linux") and bool(os.environ.get("WAYLAND_DISPLAY"))
+    if kind == "kde" and feed is not None:
+        QTimer.singleShot(FEED_SILENT_AFTER, lambda: check_feed_heard(
+            feed, "KWin", " (journalctl --user -b | grep -i clawd may say why)"))
+    elif kind == "gnome" and feed is not None:
+        QTimer.singleShot(FEED_SILENT_AFTER, lambda: check_feed_heard(
+            feed, "The GNOME extension", " (is it installed and enabled?)"))
+    elif pet.pointer_blind and kind not in ("hyprland", "kde", "gnome"):
+        feed_note(f"nothing on this Wayland desktop ({kind}) reports the pointer, so he leaves it alone")
     if kind == "windows":
         pet.watch_wallpaper_windows()
         pet.icon_source()                        # have the desktop's icons ready

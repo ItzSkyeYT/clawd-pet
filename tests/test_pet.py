@@ -3615,6 +3615,30 @@ class GrabThePointer(unittest.TestCase):
         self.hold_above(700)                                  # held right above him: yes
         self.assertEqual(self.pet.action, "grab")
 
+    def test_on_wayland_he_leaves_a_pointer_nothing_reports_alone(self):
+        # Issue #4: KWin's feed never started, and XWayland only sees the pointer
+        # over his own windows; hanging off it he lagged and clicks hit the desktop.
+        cp.GRAB_CHANCE = 1.0
+        self.pet.pointer_blind = True
+        self.hold_above(1500)
+        self.assertNotEqual(self.pet.action, "grab")
+        x, y = self.above_him()
+        self.pet.pointer_reported(x, y)                       # the desktop speaks up: now he knows
+        run_ms(self.pet, 1500, until=lambda: self.pet.action == "grab")
+        self.assertEqual(self.pet.action, "grab")
+
+    def test_asked_to_grab_it_blind_he_looks_puzzled(self):
+        self.pet.pointer_blind = True
+        self.pet.cursor_moved(*self.above_him())
+        emitted = []
+        real = self.pet._emit
+        self.pet._emit = lambda kind, *a, **k: (emitted.append(kind), real(kind, *a, **k))[1]
+        self.pet.play("grab")
+        run_ms(self.pet, 4000, until=lambda: self.pet.action != "grab")
+        self.assertNotEqual(self.pet.action, "grab")
+        self.assertFalse(self.pet._dangling)
+        self.assertIn("question", emitted)
+
     def test_not_at_all_with_grabbing_off(self):
         cp.GRAB_CHANCE = 1.0
         self.pet.prefs["grab"] = False
@@ -4498,6 +4522,59 @@ class OnWindowsItself(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FeedTrouble(unittest.TestCase):
+    """Issue #4: his status said the feed had nothing, never why."""
+
+    def setUp(self):
+        self.notes = list(cp.FEED_NOTES)
+        cp.FEED_NOTES.clear()
+
+    def tearDown(self):
+        cp.FEED_NOTES[:] = self.notes
+
+    def feed(self):
+        return cp.DesktopFeed(lambda x, y: None, lambda rows: None)
+
+    def test_a_feed_kwin_never_reports_to_gets_noted(self):
+        feed = self.feed()
+        cp.check_feed_heard(feed, "KWin", " (see the journal)")
+        self.assertEqual(len(cp.FEED_NOTES), 1)
+        self.assertIn("KWin hasn't reported", cp.FEED_NOTES[0])
+        self.assertIn("see the journal", cp.FEED_NOTES[0])
+
+    def test_one_it_reports_to_does_not(self):
+        for call in (lambda f: f.Cursor("10,20"), lambda f: f.Windows("[]"), lambda f: f.Screens("[]")):
+            feed = self.feed()
+            call(feed)
+            cp.check_feed_heard(feed, "KWin")
+        self.assertEqual(cp.FEED_NOTES, [])
+
+    def test_a_note_is_kept_once(self):
+        cp.feed_note("same thing")
+        cp.feed_note("same thing")
+        self.assertEqual(cp.FEED_NOTES, ["same thing"])
+
+    def test_status_tells_how_the_feed_went(self):
+        pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        try:
+            cp.feed_note("KWin wouldn't load his script (test)")
+            pet.pointer_blind = True
+            report = pet.status()["feed"]
+            self.assertEqual(set(report), {"kind", "platform", "session", "current", "heard", "sees_pointer", "notes"})
+            self.assertIsNone(report["heard"])                    # no feed at all
+            self.assertFalse(report["sees_pointer"])
+            self.assertEqual(report["notes"], ["KWin wouldn't load his script (test)"])
+            pet.feed = self.feed()
+            pet.feed.Cursor("5,5")
+            pet.pointer_reported(5, 5)
+            report = pet.status()["feed"]
+            self.assertEqual(report["heard"], 1)
+            self.assertTrue(report["sees_pointer"])
+        finally:
+            pet.timer.stop()
+            pet.deleteLater()
 
 
 class MixedScales(unittest.TestCase):

@@ -145,7 +145,17 @@ them (positions and sizes only, never titles or contents). The installer offers 
 loads new extensions at your next login. Without it he still lives on your taskbar and
 does everything else. KDE gets the same from a KWin script he loads himself, Hyprland and
 Sway from their own IPC, X11 desktops from the window manager's standard properties.
-Desktop icons come from Plasma's layout, which no other desktop publishes.
+Desktop icons come from Plasma's layout, which no other desktop publishes. Where nothing
+reports the pointer on Wayland he doesn't grab it, since he'd only see it over himself.
+
+If he seems lost on Wayland (no windows to climb, the pointer missed), start him from a
+terminal and see what he says there, or ask him while he runs:
+
+```
+python3 -c "import socket,os,json;s=socket.socket(socket.AF_UNIX);s.connect(os.environ['XDG_RUNTIME_DIR']+'/clawd-pet.sock');s.sendall(b'{\"cmd\":\"status\"}\n');print(json.loads(s.makefile().readline())['feed'])"
+```
+
+`notes` says what went wrong getting the desktop's reports going, and `heard` how many came.
 
 ## What he does
 

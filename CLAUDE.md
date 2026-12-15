@@ -74,6 +74,10 @@ command names the real Python's full path). The socket also takes `{"cmd": "stat
 name in `PLAYABLE`, including `yawn`, `coffee`, `remind_water`) and
 `{"cmd": "set", "pref": "claude", "value": false}` (any setting, type-checked). The
 settings dialog shows whether the hooks are installed and can install or remove them.
+The status has `feed` (`feed_report()`: the desktop kind, Qt's platform, how many reports
+the feed has `heard`, whether he `sees_pointer`, and `notes`: `FEED_NOTES`, what went wrong
+starting it, also said on stderr; a KWin feed silent for `FEED_SILENT_AFTER` gets a note)
+and `screens` (KWin's and Qt's layouts, the raw pointer, the XWayland scale).
 
 **The status bubble** (`StatusBubble`, pref `status`, in his menu and settings): a
 click-through window over his head, 11 cells above it, listing each session
@@ -140,7 +144,10 @@ to what Claude Code is doing.
   pointer back and forth or press the wheel (Windows only: `middle_button_down()` asks
   user32, since the click goes through him to the app below), and drops with the swing you gave him. Never over the tip, so
   your clicks always go through. Play → "Grab the pointer" sends him after it wherever it
-  is; the setting is under Reactions
+  is; the setting is under Reactions. On Wayland (`pointer_blind`) he only goes for it once
+  the desktop has reported it (`sees_pointer()`): XWayland sees it only over his own
+  windows, so he'd lag behind it and the clicks would land on the desktop (issue #4); asked
+  to anyway, a puzzled "?"
 - He watches a nearby pointer and glances at it now and then (on KDE Wayland a KWin
   script reports the pointer over D-Bus, since XWayland can't see it over other apps).
   Even while coding he looks up at a pointer that comes close (briefly, with a cooldown)
