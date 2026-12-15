@@ -1647,11 +1647,26 @@ function onThisDesktop(w) {{
         return false;
     }} catch (e) {{ return true; }}
 }}
+function onThisActivity(w) {{
+    try {{
+        const acts = w.activities;
+        return !acts || acts.length === 0 || acts.indexOf(workspace.currentActivity) >= 0;
+    }} catch (e) {{ return true; }}
+}}
+// There but never seen: another app's layer surface (KWin calls one Normal unless its
+// namespace says otherwise; it can't be moved and keeps off the taskbar: Snowhush's snow
+// over the whole screen), a see-through window, the bridge X11 apps share the screen through.
+function unseen(w) {{
+    if (!w.moveable && !w.fullScreen && w.skipTaskbar) return true;
+    if (typeof w.opacity === "number" && w.opacity < 0.05) return true;
+    return String(w.resourceClass) === "xwaylandvideobridge";
+}}
 function sendWindows() {{
     const out = [];
     for (const w of workspace.windowList()) {{
         if (String(w.resourceClass) === "clawd-pet") continue;          // himself and his ladder
         if (!(w.normalWindow || w.dialog) || w.minimized || w.hidden || !onThisDesktop(w)) continue;
+        if (!onThisActivity(w) || unseen(w)) continue;
         const g = w.frameGeometry;
         out.push([Math.round(g.x), Math.round(g.y), Math.round(g.width), Math.round(g.height),
                   w.stackingOrder, w.fullScreen ? 1 : 0, w.active ? 1 : 0,
@@ -1664,6 +1679,9 @@ function watch(w) {{
     w.frameGeometryChanged.connect(sendWindows);
     w.fullScreenChanged.connect(sendWindows);
     w.minimizedChanged.connect(sendWindows);
+    for (const name of ["opacityChanged", "activitiesChanged"]) {{
+        if (w[name]) w[name].connect(sendWindows);
+    }}
 }}
 function tuck(w) {{
     // his drop target is a managed window (the only kind KWin hands drags to):
@@ -1680,6 +1698,7 @@ workspace.windowAdded.connect(function (w) {{ tuck(w); watch(w); sendWindows(); 
 workspace.windowRemoved.connect(function (w) {{ if (w === pet) pet = null; sendWindows(); }});
 workspace.windowActivated.connect(sendWindows);
 workspace.currentDesktopChanged.connect(sendWindows);
+if (workspace.currentActivityChanged) workspace.currentActivityChanged.connect(sendWindows);
 workspace.cursorPosChanged.connect(sendCursor);
 // the screens as KWin lays them out: XWayland lays out screens with different scales its own way
 function sendScreens() {{
@@ -3597,7 +3616,15 @@ class ClawdPet(playtime.PlayScenes, QWidget):
                 "focus": self.fun.focus_left(),
                 "things": sorted(n for n, t in self.fun.things.items() if t.isVisible()),
                 "bubble": self.fun.bubble_report(),
-                "screens": self.screens_report(), "feed": self.feed_report()}
+                "screens": self.screens_report(), "feed": self.feed_report(), "body": self.body_report()}
+
+    def body_report(self):
+        """What's holding him where he is: a drag, a press, the pointer, the
+        air, his bed, the surface under him (y, x0, x1, window id or None)."""
+        under = self._support()
+        return {"dragging": self.dragging, "pressed": self._press is not None, "airborne": self.airborne,
+                "manual": self.manual, "bed": self.bed, "lift": self.lift,
+                "under": [round(under[0]), round(under[1]), round(under[2]), under[3]] if under else None}
 
     def feed_report(self):
         """How he hears about the desktop: which one it is, how Qt runs him, how

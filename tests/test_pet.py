@@ -13,6 +13,7 @@ import json
 import math
 import os
 import random
+import shutil
 import socket
 import subprocess
 import sys
@@ -4524,6 +4525,65 @@ if __name__ == "__main__":
     unittest.main()
 
 
+KWIN_MOCK = """
+const sent = [];
+function sig() { const fns = []; return {connect(f) { fns.push(f); }, fire() { fns.forEach(f => f()); }}; }
+function win(o) {
+    return Object.assign({resourceClass: "app", normalWindow: true, dialog: false, minimized: false, hidden: false,
+        onAllDesktops: true, desktops: [], activities: [], moveable: true, fullScreen: false, skipTaskbar: false,
+        opacity: 1, frameGeometry: {x: 0, y: 0, width: 400, height: 300}, stackingOrder: 1, active: false,
+        output: {name: "eDP-1"}, caption: "", notification: false, frameGeometryChanged: sig(),
+        fullScreenChanged: sig(), minimizedChanged: sig(), opacityChanged: sig(), activitiesChanged: sig()}, o);
+}
+const wins = WINDOWS.map(win);
+const workspace = {windowList: () => wins, cursorPos: {x: 0, y: 0}, screens: [], currentDesktop: {id: "d"},
+    currentActivity: "here", windowAdded: sig(), windowRemoved: sig(), windowActivated: sig(),
+    currentDesktopChanged: sig(), cursorPosChanged: sig(), currentActivityChanged: sig()};
+function callDBus(service, path, iface, method, arg) { sent.push([method, arg]); }
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node to run the KWin script")
+class KWinScriptWindows(unittest.TestCase):
+    """What his KWin script reports, run in node against a stand-in for KWin's scripting API."""
+
+    def reported(self, windows, after=""):
+        js = ("const WINDOWS = " + json.dumps(windows) + ";\n" + KWIN_MOCK + cp.kwin_desktop_script() + after +
+              '\nconsole.log(sent.filter(m => m[0] === "Windows").pop()[1]);')
+        out = subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=20)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return [row[8] for row in json.loads(out.stdout)]
+
+    def test_ordinary_windows_and_fullscreen_ones_are_reported(self):
+        self.assertEqual(self.reported([{"internalId": "app"}, {"internalId": "max", "moveable": True},
+                                        {"internalId": "video", "moveable": False, "fullScreen": True,
+                                         "skipTaskbar": False}]), ["app", "max", "video"])
+
+    def test_a_layer_surface_kwin_calls_normal_is_not(self):
+        # Issue #4: Snowhush's snow is a layer surface over the whole work area; KWin types it
+        # Normal, and as the topmost "window" it hid every window top from him.
+        self.assertEqual(self.reported([{"internalId": "app"},
+                                        {"internalId": "snow", "resourceClass": "snowhush", "moveable": False,
+                                         "skipTaskbar": True, "stackingOrder": 9}]), ["app"])
+
+    def test_one_with_a_forced_position_still_is(self):
+        self.assertEqual(self.reported([{"internalId": "pinned", "moveable": False}]), ["pinned"])
+
+    def test_see_through_windows_and_the_video_bridge_are_not(self):
+        self.assertEqual(self.reported([{"internalId": "ghost", "opacity": 0.0},
+                                        {"internalId": "bridge", "resourceClass": "xwaylandvideobridge"},
+                                        {"internalId": "app", "opacity": 0.9}]), ["app"])
+
+    def test_only_windows_on_this_activity(self):
+        self.assertEqual(self.reported([{"internalId": "all"}, {"internalId": "mine", "activities": ["here"]},
+                                        {"internalId": "theirs", "activities": ["elsewhere"]}]), ["all", "mine"])
+
+    def test_switching_activity_sends_them_again(self):
+        after = ('\nworkspace.currentActivity = "elsewhere"; workspace.currentActivityChanged.fire();')
+        self.assertEqual(self.reported([{"internalId": "mine", "activities": ["here"]},
+                                        {"internalId": "theirs", "activities": ["elsewhere"]}], after), ["theirs"])
+
+
 class FeedTrouble(unittest.TestCase):
     """Issue #4: his status said the feed had nothing, never why."""
 
@@ -4572,6 +4632,10 @@ class FeedTrouble(unittest.TestCase):
             report = pet.status()["feed"]
             self.assertEqual(report["heard"], 1)
             self.assertTrue(report["sees_pointer"])
+            body = pet.status()["body"]
+            self.assertEqual(set(body), {"dragging", "pressed", "airborne", "manual", "bed", "lift", "under"})
+            self.assertFalse(body["dragging"])
+            self.assertIsNone(body["under"][3])                     # on a screen's floor, no window
         finally:
             pet.timer.stop()
             pet.deleteLater()

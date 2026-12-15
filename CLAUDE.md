@@ -16,7 +16,9 @@ because a pet has to move its own window and Wayland doesn't allow that. Program
 launches get the normal environment back. Without XWayland it says so and exits.
 
 **Desktops** (`desktop_kind()`): KDE Wayland gets the pointer and windows from a KWin
-script over D-Bus; GNOME Wayland from our extension (`gnome/`) over the same interface;
+script over D-Bus (it skips other apps' layer surfaces, which KWin calls normal windows:
+unmovable and off the taskbar, like Snowhush's snow; see-through windows,
+`xwaylandvideobridge` and other Activities' windows); GNOME Wayland from our extension (`gnome/`) over the same interface;
 Hyprland and Sway from their IPC sockets (`PolledFeed`); any X11 session from EWMH via
 ctypes libX11 (`X11`), which also gives the work area without xprop. Rows are always
 `[x, y, w, h, stacking, fullscreen, active, screen name or "", id]`. Wallpaper frights:
@@ -77,7 +79,8 @@ settings dialog shows whether the hooks are installed and can install or remove 
 The status has `feed` (`feed_report()`: the desktop kind, Qt's platform, how many reports
 the feed has `heard`, whether he `sees_pointer`, and `notes`: `FEED_NOTES`, what went wrong
 starting it, also said on stderr; a KWin feed silent for `FEED_SILENT_AFTER` gets a note)
-and `screens` (KWin's and Qt's layouts, the raw pointer, the XWayland scale).
+`screens` (KWin's and Qt's layouts, the raw pointer, the XWayland scale) and `body`
+(`body_report()`: dragging, a press, airborne, his bed and lift, the surface under him).
 
 **The status bubble** (`StatusBubble`, pref `status`, in his menu and settings): a
 click-through window over his head, 11 cells above it, listing each session
