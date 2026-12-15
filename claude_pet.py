@@ -41,8 +41,16 @@ import webbrowser
 # A desktop pet is a window that moves itself, which Wayland doesn't allow,
 # so run through XWayland unless QT_QPA_PLATFORM is already set. Programs we
 # launch get the original environment back (see launch_env).
+def wayland_session(env=None):
+    """A Wayland session? WAYLAND_DISPLAY says so, and so does XDG_SESSION_TYPE
+    for an app started without the former (issue #4: started at login so, he
+    took KDE's Wayland for X11 and never heard from KWin)."""
+    env = os.environ if env is None else env
+    return bool(env.get("WAYLAND_DISPLAY")) or env.get("XDG_SESSION_TYPE") == "wayland"
+
+
 _FORCED_XCB = False
-if (sys.platform.startswith("linux") and os.environ.get("WAYLAND_DISPLAY")
+if (sys.platform.startswith("linux") and wayland_session()
         and "QT_QPA_PLATFORM" not in os.environ):
     os.environ["QT_QPA_PLATFORM"] = "xcb"
     _FORCED_XCB = True
@@ -1454,7 +1462,7 @@ def xwayland_missing(env=None, forced=None):
     """On Wayland he runs through XWayland: is there no X display to use?"""
     env = os.environ if env is None else env
     forced = _FORCED_XCB if forced is None else forced
-    return bool(forced and env.get("WAYLAND_DISPLAY") and not env.get("DISPLAY"))
+    return bool(forced and wayland_session(env) and not env.get("DISPLAY"))
 
 
 def already_running(path=None):
@@ -1923,7 +1931,7 @@ def desktop_kind(env=None):
     if env is None and sys.platform == "win32":
         return "windows"
     env = os.environ if env is None else env
-    if not env.get("WAYLAND_DISPLAY"):
+    if not wayland_session(env):
         return "x11"
     current = env.get("XDG_CURRENT_DESKTOP", "").upper()
     if "KDE" in current:
@@ -7929,7 +7937,7 @@ def main():
         pet.polled_feed = start_polled_feed(pet, kind)
     pet.feed = feed
     pet._poll_cursor = not (kind == "kde" and feed is not None)   # a reported pointer beats it anyway
-    pet.pointer_blind = sys.platform.startswith("linux") and bool(os.environ.get("WAYLAND_DISPLAY"))
+    pet.pointer_blind = sys.platform.startswith("linux") and wayland_session()
     if kind == "kde" and feed is not None:
         QTimer.singleShot(FEED_SILENT_AFTER, lambda: check_feed_heard(
             feed, "KWin", " (journalctl --user -b | grep -i clawd may say why)"))

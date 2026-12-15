@@ -4398,6 +4398,18 @@ class WindowsDesktop(unittest.TestCase):
         self.assertEqual(cp.desktop_kind(), "windows" if sys.platform == "win32" else cp.desktop_kind())
         self.assertEqual(cp.desktop_kind({}), "x11")
 
+    def test_a_wayland_session_without_wayland_display_is_still_wayland(self):
+        # Issue #4: started at login without WAYLAND_DISPLAY he took KDE Wayland for X11, never
+        # loaded his KWin script, and saw the pointer only over himself (hanging off it, he stayed
+        # put while it moved on, and clicks landed on the desktop).
+        self.assertEqual(cp.desktop_kind({"XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": "KDE"}), "kde")
+        self.assertEqual(cp.desktop_kind({"XDG_SESSION_TYPE": "wayland"}), "wayland")
+        self.assertEqual(cp.desktop_kind({"XDG_SESSION_TYPE": "x11", "XDG_CURRENT_DESKTOP": "KDE"}), "x11")
+        self.assertTrue(cp.wayland_session({"XDG_SESSION_TYPE": "wayland"}))
+        self.assertTrue(cp.wayland_session({"WAYLAND_DISPLAY": "wayland-0"}))
+        self.assertFalse(cp.wayland_session({"XDG_SESSION_TYPE": "x11", "DISPLAY": ":0"}))
+        self.assertTrue(cp.xwayland_missing({"XDG_SESSION_TYPE": "wayland"}, forced=True))
+
     def test_the_hook_command_suits_windows(self):
         installer = cp.hook_installer()
         command = installer.command("D:\\My Things\\clawd_hook.py", platform="win32")

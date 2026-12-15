@@ -15,7 +15,8 @@ distros and falls back to a venv). On Wayland the app runs itself through XWayla
 because a pet has to move its own window and Wayland doesn't allow that. Programs it
 launches get the normal environment back. Without XWayland it says so and exits.
 
-**Desktops** (`desktop_kind()`): KDE Wayland gets the pointer and windows from a KWin
+**Desktops** (`desktop_kind()`; Wayland is `wayland_session()`: `WAYLAND_DISPLAY`, or
+`XDG_SESSION_TYPE=wayland` for apps started without it): KDE Wayland gets the pointer and windows from a KWin
 script over D-Bus (it skips other apps' layer surfaces, which KWin calls normal windows:
 unmovable and off the taskbar, like Snowhush's snow; see-through windows,
 `xwaylandvideobridge` and other Activities' windows); GNOME Wayland from our extension (`gnome/`) over the same interface;
