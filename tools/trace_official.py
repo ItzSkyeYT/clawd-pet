@@ -64,9 +64,11 @@ SOURCES = {
 LOTTIES = {
     "snowman":    ("official/Clawd-Snowman.lottie.json", "builds a snowman: hat, carrot, buttons", {}),
     "skate":      ("official/Clawd-IceSkating.lottie.json", "ice skates in a bobble hat, with a spin", {}),
+    "snooze":     ("official/Clawd-Snooze.lottie.json", "dozes off on his feet", {"loop": [4, 16]}),
+    "stretches":  ("official/Clawd-Stretching.lottie.json", "lunges and touches his toes, both sides", {}),
 }
-LOTTIE_PHASE = 36        # canvas px: where their half-grid's columns start
 LOTTIE_HOME = (14, 21)   # the idle pose's top-left cell on it: he stands in the same spot in them all
+OFF_GRID = 0.05          # cells: some of their rectangles are a pixel or two out
 SAME_COLOUR = 12         # closer than this in RGB is the palette's colour
 
 CANVAS_W = 2750          # the design canvas all exports come from
@@ -127,11 +129,21 @@ def held(value, t):
     return past[-1] if past else k[0]["s"][0]
 
 
-def lottie_cells(lottie, t):
+def lottie_phase(lottie):
+    """Canvas px: where its half-grid's columns start (one file's drawn 10 px over)."""
+    lefts = collections.Counter(round(r["p"]["k"][0] - r["s"]["k"][0] / 2) % int(HALF)
+                                for layer in lottie["layers"] for group in layer["shapes"]
+                                for r in group["it"] if r["ty"] == "rc")
+    return lefts.most_common(1)[0][0]
+
+
+def lottie_cells(lottie, t, phase):
     """Frame t as {(column, row): (r, g, b)}. Every shape is a set of rectangles
     with one fill that's either there or not; the first shape is on top."""
     cells = {}
     for layer in reversed(lottie["layers"]):
+        if not layer.get("ip", 0) <= t < layer.get("op", t + 1):
+            continue
         for group in reversed(layer["shapes"]):
             fill = next(i for i in group["it"] if i["ty"] == "fl")
             shown = held(fill["o"], t)
@@ -144,10 +156,10 @@ def lottie_cells(lottie, t):
                 if r["ty"] != "rc":
                     continue
                 (cx, cy), (w, h) = r["p"]["k"], r["s"]["k"]
-                box = [(cx - w / 2 - LOTTIE_PHASE) / HALF, (cx + w / 2 - LOTTIE_PHASE) / HALF,
+                box = [(cx - w / 2 - phase) / HALF, (cx + w / 2 - phase) / HALF,
                        (cy - h / 2) / HALF, (cy + h / 2) / HALF]
                 x0, x1, y0, y1 = (round(v) for v in box)
-                if any(abs(v - round(v)) > 1e-6 for v in box):
+                if any(abs(v - round(v)) > OFF_GRID for v in box):
                     raise ValueError(f"a rectangle off the grid on frame {t}: {r}")
                 for y in range(y0, y1):
                     for x in range(x0, x1):
@@ -165,7 +177,8 @@ def trace_lotties(out):
             continue
         with open(path) as f:
             lottie = json.load(f)
-        frames = [lottie_cells(lottie, t) for t in range(int(lottie["op"]))]
+        phase = lottie_phase(lottie)
+        frames = [lottie_cells(lottie, t, phase) for t in range(int(lottie["op"]))]
         count = collections.Counter(c for f in frames for c in f.values())
         keys = {}
         for c, _ in count.most_common():

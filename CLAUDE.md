@@ -159,6 +159,11 @@ to what Claude Code is doing.
 - His own filler (walks, dances, visits, reading...) only happens when Claude Code isn't
   working and you're not playing with him; it gives way to Claude Code at once. After
   5 minutes with nothing happening he winds down (longer rests, more naps)
+- **Naps** (`NAPS`): in his bed where there's room for it, else (and now and then anyway) dozing
+  on his feet, `snooze`, which is Clawd-Snooze. However he wakes, by himself or by your click, he
+  does his warm-up `stretches` (Clawd-Stretching), as in the app; mornings start with them too.
+  The arms-up `stretch` with a yawn is ours, and stays for bedtime. With a hat on the Z's drawn
+  into Clawd-Snooze float above it (`snooze_hat`); `leaning_heads()` centres hats on his eyes
 - He roams between monitors: walks off a taller screen and drops, climbs a ladder up or
   down, sometimes leaps; he checks out desktop icons: floats up beside one on his cloud,
   puzzles over it ("?", a double take "!"), leans in and pokes it, goes over it with a
@@ -294,6 +299,7 @@ to what Claude Code is doing.
 | `&` `a` `c` `d` `f` `+` `g` | greys, ivory, light salmon | Kart and helmet |
 | `h` `i` `j` `k` | #edf5fc, #c2d9f0, #f09071, #262624 | Snowman: snow, its shade, carrot, coal |
 | `l` `m` `n` `o` | #104281, #5598e7, #b4b3a8, #9ec5f4 | Skating: bobble hat, blades, ice |
+| `p` | #8b8b8b | Clawd-Snooze's Z's |
 
 ## Development Approach
 

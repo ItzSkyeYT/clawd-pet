@@ -369,6 +369,19 @@ def _sleep():
     st.save("sleep", "S")
 
 
+@scene("snooze", "own", "Dozes off on his feet, and stretches when he wakes")
+def _snooze():
+    st = Stage(seed=2)
+    st.stand(900)
+    st.run(500)
+    st.pet.start("snooze", ms=7000)
+    st.settle("snooze", ms=30_000, tail=500)
+    st.save("snooze", "S")
+
+
+simple("stretches", "stretches", "Warm-up stretches")
+
+
 def ride(name, action, caption):
     @scene(name, "own", caption)
     def _():

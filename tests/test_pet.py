@@ -31,9 +31,9 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen:configfile=" + SCREENS
 os.environ["CLAWD_NO_DESKTOP_ICONS"] = "1"      # never read the real desktop's icons in tests
 sys.path.insert(0, ROOT)
 
-from PyQt6.QtCore import QPoint, QRect, QSettings, Qt  # noqa: E402
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QSettings, Qt  # noqa: E402
 from PyQt6.QtWidgets import QApplication  # noqa: E402
-from PyQt6.QtGui import QColor  # noqa: E402
+from PyQt6.QtGui import QColor, QMouseEvent  # noqa: E402
 
 APP = QApplication.instance() or QApplication([])
 
@@ -2594,6 +2594,74 @@ def click(pet):
         (pet.mousePressEvent if kind == QEvent.Type.MouseButtonPress else pet.mouseReleaseEvent)(ev)
 
 
+class SnoozeAndStretch(unittest.TestCase):
+    """Clawd-Snooze and Clawd-Stretching, linked as in the Claude app: he wakes and stretches."""
+
+    def setUp(self):
+        random.seed(8)
+        self.pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        self.pet.wall = lambda: datetime.datetime(2026, 9, 15, 14, 0)
+        self.pet.set_box_left(self.pet.screen_geometry().left() + 700)
+        self.pet.start("idle")
+        self.pet.settle_hat()
+
+    def tearDown(self):
+        self.pet.timer.stop()
+        self.pet.deleteLater()
+
+    def shown(self, action, ms=250_000):
+        self.pet.play(action)
+        seen = []
+        run_ms(self.pet, ms, until=lambda: (self.pet.frame not in seen[-1:] and seen.append(self.pet.frame))
+               or self.pet.action != action)
+        self.assertNotEqual(self.pet.action, action)
+        return seen
+
+    def test_he_dozes_off_then_wakes_and_stretches(self):
+        seen = [f for f in self.shown("snooze") if f[0] == "anim"]
+        names = [f[1] for f in seen]
+        self.assertEqual(names, sorted(names))                 # all the snoozing, then all the stretching
+        dozing = [f[2] for f in seen if f[1] == "snooze"]
+        self.assertEqual(dozing[:17], list(range(17)))
+        self.assertGreater(dozing.count(10), 2)                # round and round while he's off
+        self.assertEqual([f[2] for f in seen if f[1] == "stretches"],
+                         list(range(len(self.pet.sp.anims["stretches"].frames))))
+
+    def test_with_no_room_for_his_bed_he_naps_on_his_feet(self):
+        self.pet.fun.bed_ok = lambda: False
+        self.assertIn("snooze", {f[1] for f in self.shown("sleep")})
+        self.assertIsNone(self.pet.bed)
+
+    def test_out_of_bed_he_stretches_too(self):
+        seen = [f[1] for f in self.shown("sleep")]
+        self.assertNotIn("snooze", seen)
+        self.assertIn("stretches", seen)
+
+    def test_a_click_wakes_him_and_he_stretches(self):
+        opened = []
+        self.pet.launch_claude_code = lambda kind="continue": opened.append(kind)
+        for nap in cp.NAPS:
+            self.pet.start(nap)
+            run_ms(self.pet, 6000)
+            p = QPoint(*(int(v) for v in (sum(self.pet.box_span()) / 2, self.pet._mid())))
+            local = QPointF(p - self.pet.pos())
+            for kind, held in ((QEvent.Type.MouseButtonPress, Qt.MouseButton.LeftButton),
+                               (QEvent.Type.MouseButtonRelease, Qt.MouseButton.NoButton)):
+                e = QMouseEvent(kind, local, QPointF(p), Qt.MouseButton.LeftButton, held,
+                                   Qt.KeyboardModifier.NoModifier)
+                (self.pet.mousePressEvent if held == Qt.MouseButton.LeftButton else self.pet.mouseReleaseEvent)(e)
+            self.assertEqual((self.pet.action, opened), ("stretches", []), nap)
+
+    def test_a_hat_sits_over_his_eyes_as_he_leans(self):
+        for name in ("snooze", "stretches"):
+            a = self.pet.sp.anims[name]
+            for i, (img, (cx, top)) in enumerate(zip(a.frames, a.heads)):
+                ink = [(x, y) for y in range(a.h) for x in range(a.w) if img.pixelColor(x, y).name() == "#141413"]
+                xs = [x for x, _ in ink]
+                self.assertAlmostEqual(cx, (min(xs) + max(xs) + 1) / 2, delta=0.5, msg=(name, i))
+                self.assertLess(top, min(y for _, y in ink), (name, i))
+
+
 class WinterScenes(unittest.TestCase):
     """The snowman and the ice skating, from the Claude app's prompt box over the 2026 holidays."""
 
@@ -2875,7 +2943,7 @@ class TimeAndSeasons(unittest.TestCase):
         self.pet.action = "idle"
         self.pet._next()
         self.assertEqual(self.pet.action, "morning")
-        self.assertTrue(run_ms(self.pet, 6000, until=lambda: "mug_held" in self.pet.layers))
+        self.assertTrue(run_ms(self.pet, 12_000, until=lambda: "mug_held" in self.pet.layers))   # after his stretches
         self.pet.action = "idle"
         self.pet._next()
         self.assertNotEqual(self.pet.action, "morning")            # already had it today
@@ -2903,12 +2971,33 @@ class TimeAndSeasons(unittest.TestCase):
 
     def test_his_zs_clear_the_nightcap(self):
         self.pet.wall = at(23, 30)
-        self.pet.start("sleep")
-        run_ms(self.pet, 4000)
+        self.pet.start("sleep")                   # in bed: his Z's drift up beside it
+        self.assertTrue(run_ms(self.pet, 20_000, until=lambda: self.pet.bed == "bed_quilt_up"))
+        run_ms(self.pet, 3000)
         _, r = self.pet._hat_image()
         zs = [self.pet._glyph_rect(q) for q in self.pet.particles if q["kind"].startswith("z_")]
         self.assertTrue(zs)
         self.assertFalse(any(z.intersects(r) for z in zs))
+
+    def test_dozing_on_his_feet_his_zs_float_over_any_hat(self):
+        zed = QColor(cp.SNOOZE_Z)
+        for hat in cp.HATS:
+            self.pet.prefs["hat"] = hat
+            self.pet.settle_hat()
+            self.pet.start("snooze")
+            seen = 0
+            for _ in range(500):
+                self.pet.advance(16)
+                if self.pet.frame[1] != "snooze_hat":
+                    continue
+                _, r = self.pet._hat_image()
+                a, at_, s = self.pet.sp.anims["snooze_hat"], self.pet._frame_pos(self.pet.frame), self.pet.scale
+                img = a.frames[self.pet.frame[2]]
+                low = [y for y in range(cp.Z_RAISE) for x in range(a.w) if img.pixelColor(x, y) == zed]
+                if low:
+                    seen += 1
+                    self.assertLessEqual(at_.y() + (max(low) + 1) * s, r.y(), hat)
+            self.assertGreater(seen, 50, hat)
 
 
 class Holidays(unittest.TestCase):

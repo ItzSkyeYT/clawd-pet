@@ -40,6 +40,9 @@ REMOTE = {
     # switches between these). Named by their contents, so these never change.
     "Clawd-Snowman.lottie.json": CDN + "/ccad5a3ca-CoqSAZZY.json",
     "Clawd-IceSkating.lottie.json": CDN + "/cbe9add05-CcLae765.json",
+    # ...and when you leave him alone there for a minute, and come back
+    "Clawd-Snooze.lottie.json": CDN + "/ce9710ac5-D2SRO4hW.json",
+    "Clawd-Stretching.lottie.json": CDN + "/c64e5bbf5-FouWhtto.json",
 }
 
 DESKTOP_WEB = "/usr/lib/claude-desktop/resources/ion-dist"

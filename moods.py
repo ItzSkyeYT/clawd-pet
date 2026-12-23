@@ -29,7 +29,7 @@ LEANS = {
         "chase": 2,
     },
     "bored": {"fishing": 2.5, "taskbar": 2, "dance": 0.5},
-    "sleepy": {"sleep": 4, "dance": 0.3, "jump": 0.3, "jump_happy": 0.3, "ball": 0.2},
+    "sleepy": {"sleep": 4, "snooze": 4, "dance": 0.3, "jump": 0.3, "jump_happy": 0.3, "ball": 0.2},
     "grumpy": {"gift": 0, "dance": 0, "jump_happy": 0, "ball": 0.2, "hideseek": 0},
     "proud": {"dance": 2, "jump_happy": 2},
 }

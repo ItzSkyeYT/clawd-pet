@@ -181,6 +181,9 @@ down: longer rests, more naps.
 <td align="center" valign="bottom"><img src="docs/media/sleep.gif" width="260" alt=""><br><sub>Nap</sub></td>
 <td align="center" valign="bottom"><img src="docs/media/yawn.gif" width="260" alt=""><br><sub>Yawn and stretch</sub></td>
 </tr>
+<tr>
+<td align="center" valign="bottom" colspan="3"><img src="docs/media/snooze.gif" width="260" alt="">&nbsp;<img src="docs/media/stretches.gif" width="260" alt=""><br><sub>Dozes off on his feet, and stretches when he wakes, as in the Claude app</sub></td>
+</tr>
 </table>
 
 <table>

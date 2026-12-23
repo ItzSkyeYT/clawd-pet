@@ -1210,12 +1210,12 @@ class Playtime(QObject):
             self.hear_song()
         if self.worn and now > self.worn_until:
             self.worn = None
-        if pet.action == "sleep":
+        if pet.action in ("sleep", "snooze"):
             self.mood.napped(now)
         mood = self.current_mood()
         if pet.prefs["moods"] and mood in SAYS and not pet.prefs["quiet"] and not self.focus:
             last, when = self._said
-            calm = pet.claude_mode() is None and pet.action != "sleep"
+            calm = pet.claude_mode() is None and pet.action not in ("sleep", "snooze")
             if calm and (last != mood or now - when >= SAY_AGAIN):
                 self._said = (mood, now)
                 self.say(SAYS[mood])

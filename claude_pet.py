@@ -107,15 +107,16 @@ GRAVITY = 700
 # What he does on his own, and how often.
 WEIGHTS = {
     "walk": 30, "wave": 8, "jump": 5, "jump_happy": 5, "dance": 5, "laptop": 8,
-    "sparkler": 4, "cloud": 5, "race": 4, "lurk": 7, "sleep": 3,
+    "sparkler": 4, "cloud": 5, "race": 4, "lurk": 7, "sleep": 3, "snooze": 2, "stretches": 4,
 }
+NAPS = ("sleep", "snooze")
 ACTIONS = list(WEIGHTS)
 BETWEEN_SCREENS = ["climb", "leap"]        # only when he's next to another screen
 LABELS = {
     "walk": "Walk", "wave": "Wave", "jump": "Jump", "jump_happy": "Happy jump",
     "dance": "Dance", "laptop": "Laptop", "sparkler": "Sparkler",
     "cloud": "Ride the cloud", "race": "Go karting", "lurk": "Peek from the edge",
-    "sleep": "Nap", "climb": "Climb to the other screen", "leap": "Leap to the other screen",
+    "sleep": "Nap", "snooze": "Doze off on his feet", "stretches": "Warm-up stretches", "climb": "Climb to the other screen", "leap": "Leap to the other screen",
     "visit": "Check out a desktop icon", "read": "Read something from a desktop folder",
     "work": "Typing (Claude Code working)", "attention": "Calling you over (a permission)",
     "celebrate": "Celebrating (Claude Code done)",
@@ -135,7 +136,7 @@ LABELS = {
     "snowman": "Build a snowman", "skate": "Ice skating",
     "farewell": "Say goodbye (as when you quit him)",
 }
-ON_A_WINDOW = ["walk", "wave", "jump", "jump_happy", "dance", "laptop", "sparkler", "sleep", "yawn"]
+ON_A_WINDOW = ["walk", "wave", "jump", "jump_happy", "dance", "laptop", "sparkler", "sleep", "snooze", "stretches", "yawn"]
 LIVELY = ("dance", "race", "sparkler", "jump", "jump_happy", "cloud", "skate")   # calmer at night
 BOUNCY = {"walk", "dance", "jump", "jump_happy", "celebrate", "race", "wave"}   # a hat's pom-pom swings
 PARTIES = ("celebrate", "new_year", "birthday")   # celebrations: the party hat, confetti
@@ -198,11 +199,11 @@ PREF_DEFAULTS = {
 }
 ACTIVITY = {"calm": 2.0, "normal": 1.0, "lively": 0.08,     # multiplies the rest between scenes
             "nonstop": 0.03}                                # always doing something, or asleep
-OWN_SCENES = [["walk", "wave", "jump", "jump_happy", "dance", "laptop"],
-              ["sparkler", "cloud", "race", "lurk", "sleep", "snowman", "skate"],
+OWN_SCENES = [["walk", "wave", "jump", "jump_happy", "dance", "laptop", "stretches", "sleep", "snooze"],
+              ["sparkler", "cloud", "race", "lurk", "snowman", "skate"],
               ["climb", "leap", "perch_window", "climb_window", "window_jump", "visit", "read",
                "taskbar", "climb_wall", "ceiling"]]
-OWN_SCENE_ACTIONS = ({k for col in OWN_SCENES for k in col} - {"sleep"}) | {"yawn", "morning", "coffee"}
+OWN_SCENE_ACTIONS = ({k for col in OWN_SCENES for k in col} - set(NAPS)) | {"yawn", "morning", "coffee"}
 
 
 class Prefs:
@@ -248,6 +249,7 @@ TONGUE = (128, 62, 40)        # ...and his tongue, a darker, browner shade of hi
 ASH = (46, 30, 26)            # what he turns to when he goes
 SNOW, SNOW_SHADE = (244, 248, 252), (198, 212, 228)
 BOBBLE_HAT = ("#104281", "#5598e7")   # its wool, in Clawd-IceSkating
+SNOOZE_Z, Z_RAISE = "#8b8b8b", 10     # the Z's in Clawd-Snooze, and how far (cells) a hat lifts them
 LEAF, LEAF_DARK = (214, 122, 48), (158, 72, 38)
 PETAL, PETAL_DARK = (246, 186, 205), (224, 140, 168)
 IVORY = (250, 249, 245)
@@ -385,7 +387,7 @@ GRAB_SIDE = 40                # ...and to either side of him (he walks under it 
 GRAB_LINGER = 700             # ms the pointer hangs around near him before he might grab it
 GRAB_CHANCE = 0.8             # ...and then he does, this often
 GRAB_COOLDOWN = 45_000        # before he grabs it again on his own (a third of that when lively)
-GRAB_WHILE = {"idle", "walk", "wave", "jump", "jump_happy", "dance", "sparkler", "laptop", "yawn"}
+GRAB_WHILE = {"idle", "walk", "wave", "jump", "jump_happy", "dance", "sparkler", "laptop", "yawn", "stretches"}
 GRAB_WALK = 80                # cells he'll walk to get under the pointer; further, he leaps for it
 GRAB_SURE_SIDE = 4            # held right above him (this close to over his body)...
 GRAB_HOLD = 450               # ...for this long (ms): he always goes for it
@@ -596,6 +598,16 @@ def head_of(rows, body, home_y=0):
                 x1 = x0 + HEAD_W
             return (x0 + x1) // 2, y
     return None
+
+
+def leaning_heads(rows_of, body, ink):
+    """head_of() for frames where he slumps or leans over, so that the top of
+    his head slants: its top row, but centred on his eyes."""
+    heads = []
+    for rows in rows_of:
+        eyes = [x for row in rows for x, ch in enumerate(row) if ch == ink]
+        heads.append(((min(eyes) + max(eyes) + 2) // 2, head_of(rows, body)[1]))
+    return heads
 
 
 def flipped(img):
@@ -1060,6 +1072,24 @@ class Sprites:
             {"ms": ms, "rows": rows} for ms, rows in melting_snowman(man["frames"][-1]["rows"], man["home"], idle)]},
             palette)
         self.anims["skate"].heads = [None] * len(skate["frames"])    # his bobble hat's drawn in already
+        # Dozing off, and stretching: his hat follows his eyes. With one on, his Z's
+        # (Clawd-Snooze has them drawn in) float up above it instead of inside it.
+        snooze = data["animations"]["snooze"]
+        zzz = next(k for k, v in data["palette"].items() if v == SNOOZE_Z)
+        raised = []
+        for f in snooze["frames"]:
+            rows = [["."] * len(f["rows"][0]) for _ in range(Z_RAISE)] + [list(r.replace(zzz, ".")) for r in f["rows"]]
+            for y, row in enumerate(f["rows"]):
+                for x, ch in enumerate(row):
+                    if ch == zzz:
+                        rows[y][x] = ch
+            raised.append({"ms": f["ms"], "rows": ["".join(r) for r in rows]})
+        (sw, sh), (sx, sy) = snooze["size"], snooze["home"]
+        self.anims["snooze_hat"] = Anim("snooze_hat", {
+            "size": [sw, sh + Z_RAISE], "home": [sx, sy + Z_RAISE], "loop": snooze["loop"], "frames": raised}, palette)
+        for name, frames in (("snooze", snooze["frames"]), ("snooze_hat", raised),
+                             ("stretches", data["animations"]["stretches"]["frames"])):
+            self.anims[name].heads = leaning_heads([f["rows"] for f in frames], {body}, ink)
         self.anims["poke"] = Anim("poke", {
             "size": [self.iw + 3, self.ih], "home": [0, 0],
             "frames": [{"ms": 180, "rows": poke_rows(idle)}]}, palette)
@@ -3361,6 +3391,7 @@ class ClawdPet(playtime.PlayScenes, QWidget):
             weights["climb_window"] = 8
         if drowsy:
             weights["sleep"] = 25                 # nothing's happened for a while: nap time
+            weights["snooze"] = 8
         if self._lurk_side() is None:
             weights["lurk"] = 0
         if self._icons_here():
@@ -4095,7 +4126,7 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         if name == "nightcap" and self.frame[:2] == ("anim", "stretch"):
             name = "nightcap_stretch"
         n = len(self.sp.hats[name][0])
-        if self.action == "sleep":
+        if self.action in NAPS:
             k = int(self.now // 1400) % n
         elif self.vx or self.action in BOUNCY:
             k = int(self.now // 260) % n
@@ -5538,7 +5569,7 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         """Good morning: a big stretch, a happy face, then coffee."""
         self._morning = self.wall().date()
         yield from self._come_back()
-        yield from self._stretch(1600)
+        yield from self._once("stretches")
         self.pose("happy")
         yield 900
         yield from self._act_coffee()
@@ -5985,17 +6016,42 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         if night:
             yield from self._stretch()             # nightcap on, a big yawn, then off he goes
         yield from self._to_bed()
-        self.pose("blink")
         end, t, n = random.uniform(60_000, 180_000) if night else random.uniform(20000, 60000), 0.0, 0
+        if self.bed is None:                       # nowhere to put one: on his feet, then
+            yield from self._act_snooze(end)
+            return
+        self.pose("blink")
         while t < end:
             n += 1
-            if self.bed:                           # the quilt rises and falls as he breathes
-                self.bed = "bed_quilt_up" if n % 2 else "bed_quilt"
+            self.bed = "bed_quilt_up" if n % 2 else "bed_quilt"      # it rises and falls as he breathes
             x, y = self._z_spot()
             self._emit("z_big" if n % 2 else "z_small", x, y - self.lift, vx=0.7, vy=-2.0, life=3000)
             yield 1300
             t += 1300
         yield from self._out_of_bed()
+        yield from self._act_stretches()
+
+    def _act_snooze(self, ms=None):
+        """Clawd-Snooze: he dozes off where he stands, and stretches when he
+        wakes, as he does on the Claude app's prompt box."""
+        ms = random.uniform(15_000, 40_000) if ms is None else ms
+        a = self.sp.anims["snooze"]
+        lo, hi = a.loop
+
+        def doze(frames):
+            for i in frames:                       # (his hat may change while he's off)
+                self.show_frame("snooze_hat" if self.hat() else "snooze", i)
+                yield a.ms[i]
+        yield from doze(range(lo))
+        for _ in range(max(1, round(ms / sum(a.ms[lo:hi + 1])))):
+            yield from doze(range(lo, hi + 1))
+        yield from doze((2, 1))                    # his eyes open again
+        yield from self._act_stretches()
+
+    def _act_stretches(self):
+        self.pose("idle")
+        yield 250
+        yield from self._once("stretches")
         self.pose("idle")
         yield 400
 
@@ -7304,9 +7360,11 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         elif not self.airborne and self.fun.clicked():
             pass                                   # taking his flower, or finding him
         elif not self.airborne:
-            waking = self.action == "sleep"
+            waking = self.action in NAPS
             kind = self.click_kind()
-            if self.action not in ("work", "attention"):
+            if waking:
+                self.start("stretches", manual=True)
+            elif self.action not in ("work", "attention"):
                 self.start("jump_happy", manual=True)
             if not waking:                         # a click on a sleeping Clawd just wakes him
                 self.launch_claude_code(kind)
