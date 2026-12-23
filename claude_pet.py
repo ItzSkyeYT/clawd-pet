@@ -99,6 +99,7 @@ CLOUD_SPEED = 30
 CLOUD_RISE = 28              # riding the cloud up to a desktop icon
 CLOUD_LIFT = 7               # sprite pixels he sits up in his cloud (as in Clawd-Cloud)
 RACE_SPEED = 45
+SKATE_SPEED = 24              # the ice marks in Clawd-IceSkating slide past at this, so they stay put
 CLIMB_SPEED = 14
 LADDER_TIME = 8.0             # s: the longest a climb takes, up a ladder or a window's side
 GRAVITY = 700
@@ -131,10 +132,11 @@ LABELS = {
     "grab": "Grab the pointer",
     "entrance": "Drop in (as when he starts)",
     "catch_weather": "Catch what's falling (with Snowhush)", "shake_weather": "Shake it off his head",
+    "snowman": "Build a snowman", "skate": "Ice skating",
     "farewell": "Say goodbye (as when you quit him)",
 }
 ON_A_WINDOW = ["walk", "wave", "jump", "jump_happy", "dance", "laptop", "sparkler", "sleep", "yawn"]
-LIVELY = ("dance", "race", "sparkler", "jump", "jump_happy", "cloud")   # calmer at night
+LIVELY = ("dance", "race", "sparkler", "jump", "jump_happy", "cloud", "skate")   # calmer at night
 BOUNCY = {"walk", "dance", "jump", "jump_happy", "celebrate", "race", "wave"}   # a hat's pom-pom swings
 PARTIES = ("celebrate", "new_year", "birthday")   # celebrations: the party hat, confetti
 HAT_SWAP = (220, 340)         # ms: a changed hat's old one lifts off, then the new one drops on
@@ -146,7 +148,10 @@ TIME_SCENES = ["yawn", "morning", "coffee", "birthday", "remind_break", "remind_
 POINTER_SCENES = ["grab"]
 COMING_AND_GOING = ["entrance", "farewell"]   # previews: he drops in again; he comes back
 WEATHER_SCENES = ["catch_weather", "shake_weather"]   # on his own only while Snowhush lets something fall
+WINTER_SCENES = ["snowman", "skate"]     # on his own only in these months, or while Snowhush lets it snow
+WINTER = (12, 1)
 PLAYABLE = set(ACTIONS + AROUND_THE_DESKTOP + CLAUDE_PREVIEWS + TIME_SCENES + POINTER_SCENES + COMING_AND_GOING + WEATHER_SCENES
+               + WINTER_SCENES
                + ["idle", "climb_window", "climb_down"]       # those two: either way, at random
                + playtime.SCENES)
 LABELS.update(playtime.LABELS)
@@ -194,7 +199,7 @@ PREF_DEFAULTS = {
 ACTIVITY = {"calm": 2.0, "normal": 1.0, "lively": 0.08,     # multiplies the rest between scenes
             "nonstop": 0.03}                                # always doing something, or asleep
 OWN_SCENES = [["walk", "wave", "jump", "jump_happy", "dance", "laptop"],
-              ["sparkler", "cloud", "race", "lurk", "sleep"],
+              ["sparkler", "cloud", "race", "lurk", "sleep", "snowman", "skate"],
               ["climb", "leap", "perch_window", "climb_window", "window_jump", "visit", "read",
                "taskbar", "climb_wall", "ceiling"]]
 OWN_SCENE_ACTIONS = ({k for col in OWN_SCENES for k in col} - {"sleep"}) | {"yawn", "morning", "coffee"}
@@ -242,6 +247,7 @@ MOUTH = (88, 26, 20)          # the rim of his mouth when he wails: dark maroon,
 TONGUE = (128, 62, 40)        # ...and his tongue, a darker, browner shade of himself
 ASH = (46, 30, 26)            # what he turns to when he goes
 SNOW, SNOW_SHADE = (244, 248, 252), (198, 212, 228)
+BOBBLE_HAT = ("#104281", "#5598e7")   # its wool, in Clawd-IceSkating
 LEAF, LEAF_DARK = (214, 122, 48), (158, 72, 38)
 PETAL, PETAL_DARK = (246, 186, 205), (224, 140, 168)
 IVORY = (250, 249, 245)
@@ -685,6 +691,50 @@ def wail_rows(up, body, ink, rim, tongue):
     return ["".join(r) for r in g]
 
 
+def melting_snowman(rows, home, idle):
+    """The end of Clawd-Snowman carried on (the app leaves him standing there):
+    he admires the snowman, then it melts into the floor, its hat riding down on
+    top, and he's sorry to see it go. (ms, rows) for each frame, from the last
+    frame's `rows`, with him in his usual poses beside (and behind) it."""
+    his = set("".join(idle))                               # his colours and the gaps: the rest is snowman
+    man = {(x, y): ch for y, row in enumerate(rows) for x, ch in enumerate(row) if ch not in his}
+    brim = next(y for y in range(len(rows)) if sum((x, y) in man for x in range(len(rows[0]))) > 8)
+    floor, (hx, hy) = len(rows), home
+
+    def frame(ms, face, left):
+        """Him with `face`, the snow (all under the brim) squashed to `left` rows."""
+        g = [["."] * len(rows[0]) for _ in rows]
+        for y, row in enumerate(pose_rows(idle, face)):
+            g[hy + y][hx:hx + len(row)] = row
+        tall = floor - brim - 1
+        for (x, y), ch in man.items():
+            if y <= brim:                                  # the hat keeps its shape
+                g[y + tall - left][x] = ch
+        for k in range(left):
+            src = brim + 1 + int((k + 0.5) * tall / left)
+            for x in range(len(rows[0])):
+                if (x, src) in man:
+                    g[floor - left + k][x] = man[x, src]
+        return ms, ["".join(r) for r in g]
+
+    full = floor - brim - 1
+    return ([frame(700, "idle", full), frame(1400, "happy", full), frame(120, "blink", full),
+             frame(900, "look_r", full), frame(350, "surprised", full - 2)]
+            + [frame(170, "look_r", n) for n in range(full - 4, 2, -2)]
+            + [frame(500, "sad", 2), frame(300, "sad", 1), frame(900, "sad", 0)])
+
+
+def bobble_hat(rows, home, colours):
+    """The hat he skates in, on its own, so he can put it on first: a hat like
+    those in sprites/extras.py, out of Clawd-IceSkating's first frame (where
+    his skates lift him a row)."""
+    cells = {(x, y): ch for y, row in enumerate(rows) for x, ch in enumerate(row) if ch in colours}
+    x0, x1 = min(x for x, _ in cells), max(x for x, _ in cells)
+    y0, y1 = min(y for _, y in cells), max(y for _, y in cells)
+    return {"anchor": [home[0] + 12 - x0, home[1] - 1 - y0], "palette": colours,
+            "frames": [["".join(cells.get((x, y), ".") for x in range(x0, x1 + 1)) for y in range(y0, y1 + 1)]]}
+
+
 def crumble_frames(img, steps=CRUMBLE_STEPS):
     """A picture of him (one pixel per cell) crumbling to dust, like that emoji:
     `steps` + 1 pictures in which he darkens to ash from the right, then the ash
@@ -1005,6 +1055,11 @@ class Sprites:
         self.anims["wail"] = Anim("wail", {"size": jump["size"], "home": jump["home"], "frames": [
             {"ms": 300, "rows": wail_rows(["." * len(up[0])] * drop + up[:len(up) - drop], body, ink, rim, tongue)}]},
             {**palette, rim: MOUTH, tongue: TONGUE})
+        man, skate = data["animations"]["snowman"], data["animations"]["skate"]
+        self.anims["snowman_melt"] = Anim("snowman_melt", {"size": man["size"], "home": man["home"], "frames": [
+            {"ms": ms, "rows": rows} for ms, rows in melting_snowman(man["frames"][-1]["rows"], man["home"], idle)]},
+            palette)
+        self.anims["skate"].heads = [None] * len(skate["frames"])    # his bobble hat's drawn in already
         self.anims["poke"] = Anim("poke", {
             "size": [self.iw + 3, self.ih], "home": [0, 0],
             "frames": [{"ms": 180, "rows": poke_rows(idle)}]}, palette)
@@ -1020,6 +1075,8 @@ class Sprites:
         self.pose_head = head_of(idle, {idle[0][4]})
         # Hats and seasonal props from sprites/extras.py
         extras = load_extras()
+        wool = {k: v for k, v in data["palette"].items() if v in BOBBLE_HAT}
+        extras["bobble_hat"] = bobble_hat(skate["frames"][0]["rows"], skate["home"], wool)
 
         def images(name):
             e = extras[name]
@@ -1155,7 +1212,7 @@ class Sprites:
                         self.glyphs[f"letter_{ch}_{t - 1}"] = img
             self.letter_tints = len(lt.get("tints", []))
         # nightcap_stretch: the nightcap with its tail flipped up, out of the left arm's way
-        self.hats = {n: (images(n), tuple(extras[n]["anchor"])) for n in list(HATS) + ["nightcap_stretch"]}
+        self.hats = {n: (images(n), tuple(extras[n]["anchor"])) for n in list(HATS) + ["nightcap_stretch", "bobble_hat"]}
         self.hats_flipped = {n: [flipped(img) for img in frames] for n, (frames, _) in self.hats.items()}
 
         def turned_hat(name, flip):
@@ -3277,6 +3334,11 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         self._last_pick = random.choices(list(weights), weights=list(weights.values()))[0]
         return self._last_pick
 
+    def _wintry(self):
+        """Time for snowmen and skating: winter by the date, or snow falling on the desktop."""
+        return ((self.prefs["seasons"] and self.wall().month in WINTER)
+                or bool(self.prefs["weather"] and self.weather and "snow" in self.weather))
+
     def _scene_weights(self, drowsy):
         weights = dict(WEIGHTS)
         if self._window_under() is not None:       # up on a window: things that fit up there
@@ -3288,6 +3350,8 @@ class ClawdPet(playtime.PlayScenes, QWidget):
                 weights["window_jump"] = 14             # across to the next one
             return weights
         weights["taskbar"] = 9
+        if self._wintry():
+            weights.update(dict.fromkeys(WINTER_SCENES, 7))
         if self._open_edge() is not None:
             weights["climb_wall"] = 8
             weights["ceiling"] = 8
@@ -3957,7 +4021,10 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         """The hat he's wearing right now, or None. Your birthday: the party hat
         all day, whatever else is set. Any celebration: the party hat. Then the
         hat you picked; else New Year's party hat; else, all night, his
-        nightcap; else the season's (Santa, pumpkin)."""
+        nightcap; else the season's (Santa, pumpkin). He skates in his bobble
+        hat, though, whatever the day."""
+        if self.action == "skate":
+            return "bobble_hat"
         if self.prefs["celebrate"] and self.is_birthday():
             return "party_hat"
         if self.action in PARTIES:                 # any celebration: the party hat goes on
@@ -4720,6 +4787,49 @@ class ClawdPet(playtime.PlayScenes, QWidget):
     def _act_jump_happy(self):
         self._confetti()
         yield from self._once("jump_happy")
+
+    # ── Winter ────────────────────────────────────────────────────
+
+    def _act_snowman(self):
+        """Clawd-Snowman: he rolls the snow, stacks it, and on go the hat, the
+        carrot and the buttons. Then he admires it until it melts."""
+        yield from self._get_down()
+        yield from self._come_back()
+        yield from self._once("snowman")
+        yield from self._once("snowman_melt")
+        a, mirror = self.sp.anims["snowman_melt"], self.frame[3]
+        for k in range(5):                              # the hat goes in a flurry
+            x = a.w - a.home[0] - 13 + 3 * k
+            self._emit("flake", self.iw - x if mirror else x, self.ih - 4.0 - k % 2 * 3,
+                       vx=random.uniform(-3, 3), vy=random.uniform(-9, -5), g=9, life=1300)
+        self.pose("idle")
+        yield 700
+
+    def _act_skate(self):
+        """Clawd-IceSkating: his bobble hat on, then off along the floor, a spin
+        halfway, and to a stop. Gliding at the ice marks' own pace, or slower
+        where there's less room ahead."""
+        yield from self._get_down()
+        yield from self._come_back()
+        self.pose("idle")
+        yield sum(HAT_SWAP) + 80                        # one hat off, the other on
+        room_l, room_r = self._room()
+        direction = 1 if room_r >= room_l else -1
+        mirror = direction < 0
+        a = self.sp.anims["skate"]
+        # pushing off, gliding, and slowing to a stop over the last frames
+        pace = [0.0, 0.3, 0.7] + [1.0] * (len(a.ms) - 10) + [0.8, 0.6, 0.45, 0.3, 0.15, 0.0, 0.0]
+        far = sum(p * ms for p, ms in zip(pace, a.ms)) / 1000 * SKATE_SPEED * self.scale
+        self.pad = self._pads("skate", mirror)
+        room = max(room_l, room_r) - max(self.pad) - 4 * self.scale
+        speed = direction * SKATE_SPEED * self.scale * max(0.0, min(1.0, room / far))
+        for i, ms in enumerate(a.ms):
+            self.show_frame("skate", i, mirror)
+            self.vx = speed * pace[i]
+            yield ms
+        self.vx = 0.0
+        self.pose("idle")
+        yield 300
 
     # ── Holidays ──────────────────────────────────────────────────
 
@@ -7605,7 +7715,8 @@ class ClawdPet(playtime.PlayScenes, QWidget):
         self.fun.menus(m, StayOpenMenu)
         play = StayOpenMenu("Play", m)        # stays up: try one thing after another
         m.addMenu(play)
-        for group in (ACTIONS, AROUND_THE_DESKTOP, POINTER_SCENES, TIME_SCENES, WEATHER_SCENES, CLAUDE_PREVIEWS, COMING_AND_GOING):
+        for group in (ACTIONS, WINTER_SCENES, AROUND_THE_DESKTOP, POINTER_SCENES, TIME_SCENES, WEATHER_SCENES,
+                      CLAUDE_PREVIEWS, COMING_AND_GOING):
             if play.actions():
                 play.addSeparator()
             for key in group:
@@ -7719,7 +7830,7 @@ class SettingsDialog(QDialog):
         off = set(pet.prefs["scenes_off"])
         for col, keys in enumerate(OWN_SCENES):
             for row, key in enumerate(keys):
-                cb = QCheckBox(LABELS[key])
+                cb = QCheckBox(LABELS[key] + (" (in winter)" if key in WINTER_SCENES else ""))
                 cb.setChecked(key not in off)
                 cb.toggled.connect(lambda on, k=key: self._scene(k, on))
                 grid.addWidget(cb, row, col)

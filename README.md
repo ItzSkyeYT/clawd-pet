@@ -23,7 +23,7 @@ shows you which sessions are working and which are done, and reminds you to drin
 
 </div>
 
-Every animation is traced pixel for pixel from Anthropic's official Clawd GIFs, so he
+Every animation is traced pixel for pixel from Anthropic's official Clawd art, so he
 moves the way he does in the Claude apps. The rest (hats, props, the umbrella, the
 birthday cake) is drawn on the same pixel grid, in the same palette.
 
@@ -374,13 +374,24 @@ He ducks out of sight while something is fullscreen on his screen, and a new wal
 ### Time and seasons
 
 From the clock: sleepier at night, a stretch and a coffee in the morning, and a hat for
-the season.
+the season. In December and January (or while Snowhush lets it snow) he builds snowmen and
+goes ice skating, as he does on the Claude app's prompt box over the holidays; Play has
+both all year.
 
 <table>
 <tr>
 <td align="center" valign="bottom"><img src="docs/media/nightcap.gif" width="260" alt=""><br><sub>His nightcap, all night</sub></td>
 <td align="center" valign="bottom"><img src="docs/media/morning.gif" width="260" alt=""><br><sub>Good morning: a stretch and a coffee</sub></td>
 <td align="center" valign="bottom"><img src="docs/media/santa.gif" width="260" alt=""><br><sub>A Santa hat in December</sub></td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td align="center"><img src="docs/media/snowman.gif" width="260" alt=""><br><sub>In winter he builds a snowman, and it melts on him</sub></td>
+</tr>
+<tr>
+<td align="center"><img src="docs/media/skate.gif" width="706" alt=""><br><sub>And goes ice skating in his bobble hat</sub></td>
 </tr>
 </table>
 

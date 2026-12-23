@@ -788,6 +788,28 @@ def _santa():
     st.save("santa", "S")
 
 
+@scene("snowman", "time", "In winter: he builds a snowman")
+def _snowman():
+    st = Stage(clock=datetime.datetime(2026, 12, 18, 15, 0))
+    st.stand(900)
+    st.pet.settle_hat()
+    st.run(400)
+    st.pet.play("snowman")
+    st.settle("snowman", ms=20_000, tail=500)
+    st.save("snowman", "S")
+
+
+@scene("skate", "time", "In winter: ice skating in a bobble hat")
+def _skate():
+    st = Stage(clock=datetime.datetime(2026, 12, 18, 15, 0))
+    st.stand(700)
+    st.pet.settle_hat()
+    st.run(300)
+    st.pet.play("skate")
+    st.settle("skate", ms=20_000, tail=900)
+    st.save("skate")
+
+
 @scene("halloween", "time", "A pumpkin and bats for Halloween")
 def _halloween():
     st = Stage(clock=datetime.datetime(2026, 10, 29, 16, 0), seed=3)

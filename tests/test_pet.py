@@ -2594,6 +2594,126 @@ def click(pet):
         (pet.mousePressEvent if kind == QEvent.Type.MouseButtonPress else pet.mouseReleaseEvent)(ev)
 
 
+class WinterScenes(unittest.TestCase):
+    """The snowman and the ice skating, from the Claude app's prompt box over the 2026 holidays."""
+
+    def setUp(self):
+        random.seed(5)
+        with open(cp.SPRITES, encoding="utf-8") as f:
+            self.data = json.load(f)
+        self.pet = cp.ClawdPet(cp.load_sprites(), settings=None)
+        self.pet.wall = lambda: datetime.datetime(2026, 12, 23, 15, 0)
+        self.pet.set_box_left(self.pet.screen_geometry().left() + 700)
+        self.pet.start("idle")
+        self.pet.settle_hat()
+        run_ms(self.pet, 100)
+
+    def tearDown(self):
+        self.pet.timer.stop()
+        self.pet.deleteLater()
+
+    def frames_of(self, action, ms=30_000):
+        """Every frame he shows from asking for it till he's done, each with where his box is."""
+        self.pet.play(action)
+        seen = []
+        for _ in range(ms // 16):
+            self.pet.advance(16)
+            if self.pet.action != action:
+                return seen
+            if not seen or seen[-1][0] != self.pet.frame:
+                seen.append((self.pet.frame, self.pet.box_span()[0], self.pet._feet()))
+        self.fail(f"{action} never ended")
+
+    def test_he_builds_it_whole_and_it_melts_away(self):
+        seen = [f for f, _, _ in self.frames_of("snowman")]
+        built = [f[2] for f in seen if f[1] == "snowman"]
+        self.assertEqual(built, list(range(len(self.data["animations"]["snowman"]["frames"]))))
+        melt = [f[2] for f in seen if f[1] == "snowman_melt"]
+        self.assertEqual(melt, list(range(len(self.pet.sp.anims["snowman_melt"].frames))))
+        self.assertGreater(seen.index(("anim", "snowman_melt", 0, False)), seen.index(("anim", "snowman", 28, False)))
+
+    def test_only_the_snowman_melts(self):
+        a = self.pet.sp.anims["snowman_melt"]
+        tops = []
+        for img in a.frames:
+            snow = [y for y in range(a.h) for x in range(24, a.w) if img.pixelColor(x, y).alpha()]
+            tops.append(min(snow))
+        self.assertEqual(tops, sorted(tops))                    # shorter and shorter, never up again
+        self.assertEqual(tops[-1], a.h - 6)                     # to just his hat, six rows, on the floor
+        hx, hy = a.home
+        last = a.frames[-1]
+        self.assertEqual(last.pixelColor(hx + 12, hy).name(), "#d87756")
+
+    def test_he_builds_it_where_theres_room(self):
+        geo = self.pet.screen_geometry()
+        self.pet.set_box_left(geo.left() + geo.width() - self.pet.iw * self.pet.scale)   # against the right edge
+        mirrored = {f[3] for f, _, _ in self.frames_of("snowman") if f[1].startswith("snowman")}
+        self.assertEqual(mirrored, {True})
+
+    def test_he_skates_along_the_floor_and_stops(self):
+        seen = self.frames_of("skate")
+        skating = [(f, x, feet) for f, x, feet in seen if f[1] == "skate"]
+        self.assertEqual([f[2] for f, _, _ in skating], list(range(len(self.data["animations"]["skate"]["frames"]))))
+        xs = [x for _, x, _ in skating]
+        self.assertEqual(xs, sorted(xs))                        # always onwards
+        self.assertGreater(xs[-1] - xs[0], 80 * self.pet.scale)
+        self.assertEqual({round(feet) for _, _, feet in skating}, {round(self.pet._feet())})
+        self.assertEqual(self.pet.vx, 0.0)
+
+    def test_he_turns_back_where_there_is_no_room_ahead(self):
+        geo = self.pet.screen_geometry()
+        self.pet.set_box_left(geo.left() + geo.width() - 40 - self.pet.iw * self.pet.scale)
+        seen = [(f, x) for f, x, _ in self.frames_of("skate") if f[1] == "skate"]
+        self.assertTrue(all(f[3] for f, _ in seen))
+        self.assertLess(seen[-1][1], seen[0][1] - 80 * self.pet.scale)
+
+    def test_his_own_hat_makes_way_for_the_bobble_hat(self):
+        self.assertEqual(self.pet._hat_now, "santa_hat")
+        self.pet.play("skate")
+        run_ms(self.pet, 3000, until=lambda: self.pet.frame[1] == "skate")
+        self.assertEqual(self.pet._hat_now, "bobble_hat")       # on before he sets off
+        self.assertIsNone(self.pet._hat_image())                # drawn into the skating already
+        run_ms(self.pet, 20_000, until=lambda: self.pet.action != "skate")
+        run_ms(self.pet, sum(cp.HAT_SWAP) + 200)
+        self.assertEqual(self.pet._hat_now, "santa_hat")
+
+    def test_the_bobble_hat_sits_on_him_as_in_the_skating(self):
+        """Standing still in it, its pixels are where the first skating frame has them (a row
+        lower: he isn't up on his skates yet)."""
+        sp = self.pet.sp
+        (img,), (ax, ay) = sp.hats["bobble_hat"]
+        cx, top = sp.pose_head
+        first, (hx, hy) = sp.anims["skate"].frames[0], sp.anims["skate"].home
+        for y in range(img.height()):
+            for x in range(img.width()):
+                if img.pixelColor(x, y).alpha():
+                    self.assertEqual(img.pixelColor(x, y), first.pixelColor(hx + cx - ax + x, hy + top - ay + y - 1))
+
+    def test_he_only_does_them_on_his_own_in_winter(self):
+        def picks():
+            return set(self.pet._scene_weights(False)) & set(cp.WINTER_SCENES)
+        self.assertEqual(picks(), {"snowman", "skate"})
+        self.pet.wall = lambda: datetime.datetime(2027, 1, 20, 15, 0)
+        self.assertEqual(picks(), {"snowman", "skate"})
+        self.pet.wall = lambda: datetime.datetime(2026, 7, 20, 15, 0)
+        self.assertEqual(picks(), set())
+        self.pet.weather = {"snow"}                             # unless it's snowing on the desktop
+        self.assertEqual(picks(), {"snowman", "skate"})
+        self.pet.weather = {"rain"}
+        self.assertEqual(picks(), set())
+        self.pet.wall = lambda: datetime.datetime(2026, 12, 23, 15, 0)
+        self.pet.prefs["seasons"] = False                       # holidays switched off
+        self.assertEqual(picks(), set())
+
+    def test_they_can_be_switched_off_and_asked_for_any_time(self):
+        self.pet.prefs["scenes_off"] = ["snowman", "skate"]
+        self.assertFalse({self.pet._pick_action() for _ in range(300)} & set(cp.WINTER_SCENES))
+        for key in cp.WINTER_SCENES:
+            self.assertIn(key, cp.PLAYABLE)
+            self.assertIn(key, cp.LABELS)
+            self.assertTrue(any(key in col for col in cp.OWN_SCENES))
+
+
 class TimeAndSeasons(unittest.TestCase):
     def setUp(self):
         random.seed(5)

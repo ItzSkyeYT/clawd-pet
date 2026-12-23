@@ -191,6 +191,12 @@ to what Claude Code is doing.
   (night 22:00-06:00 and mornings until 11:00 by default; both are set in Settings), a Santa hat in
   December, a party hat with confetti at New Year (and a dance at midnight), a pumpkin
   with bats in the week before Halloween
+- **Winter** (`WINTER_SCENES`, on his own in December and January, or while Snowhush lets it
+  snow: `_wintry()`): he builds a snowman, admires it, and it melts (`snowman_melt`, made by
+  `melting_snowman()`; the app leaves it standing); or he skates along the floor, a spin
+  halfway, as far as there's room. For that his own hat comes off and the bobble hat goes on
+  (`hat()` says so whatever the day; it's cut out of the first skating frame, and the skating
+  frames have it drawn in, so their `heads` are None)
 - **Your birthday** (Settings → Time and seasons): the first time he sees you that day he
   notices the date, puffs up to double size, jumps about in confetti with HAPPY BIRTHDAY!
   popping up above him in rainbow letters and balloons rising on either side, holds up a
@@ -240,8 +246,11 @@ to what Claude Code is doing.
 - `sprites/birthday.py`: the party's art the same way (the cake lit twice to flicker and
   blown out, with where it's held and where its flames and wicks are, smoke, the puff,
   balloons, letters with rainbow tints, a present)
-- `tools/fetch_official.py`: downloads the official Clawd GIFs from claude.ai into `assets/official/`
-- `tools/trace_official.py`: turns them into `sprites/clawd.json` and reports fidelity
+- `tools/fetch_official.py`: downloads the official Clawd art from claude.ai into `assets/official/`
+- `tools/trace_official.py`: turns it into `sprites/clawd.json` and reports fidelity (a minute;
+  `--lotties` redoes only the Lottie files, read exactly, in a second). New art: add it to
+  `LOTTIES`, whose new colours go at the palette's end so the other keys never move. The app's
+  own copies are in `ion-dist.asar`; holiday ones are left out of it and come from the web
 - `tests/test_pet.py`: `python -m unittest discover -s tests -v` (offscreen, no window appears)
 - `tools/make_media.py`: draws the README's GIFs (`docs/media/`) and settings screenshot,
   offscreen on a mock desktop, each scene with a fixed seed. `--list` for the scenes
@@ -283,6 +292,8 @@ to what Claude Code is doing.
 | `%` `=` | #c5d3e0, #6a9bcc | Cloud |
 | `b` `e` | #eec875, #f2e3d7 | Sparks |
 | `&` `a` `c` `d` `f` `+` `g` | greys, ivory, light salmon | Kart and helmet |
+| `h` `i` `j` `k` | #edf5fc, #c2d9f0, #f09071, #262624 | Snowman: snow, its shade, carrot, coal |
+| `l` `m` `n` `o` | #104281, #5598e7, #b4b3a8, #9ec5f4 | Skating: bobble hat, blades, ice |
 
 ## Development Approach
 

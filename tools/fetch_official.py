@@ -15,12 +15,14 @@ import glob
 import os
 import shutil
 import sys
+import urllib.parse
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "assets", "official")
 
 BASE = "https://claude.ai"
+CDN = "https://assets-proxy.anthropic.com/claude-ai/v2/assets/v1"      # the app's own build files
 REMOTE = {
     "Clawd-CrabWalking.gif": "/images/clawd/core/Clawd-CrabWalking.gif",
     "Clawd-Waving.gif": "/images/clawd/core/Clawd-Waving.gif",
@@ -34,6 +36,10 @@ REMOTE = {
     "Clawd-Cloud-still.png": "/images/clawd/persona/Clawd-Cloud-still.png",
     "clawd.svg": "/images/clawd.svg",
     "clawd-guest-pass.svg": "/images/clawd-guest-pass.svg",
+    # The Clawd on the app's prompt box over the 2026 holidays (click him and he
+    # switches between these). Named by their contents, so these never change.
+    "Clawd-Snowman.lottie.json": CDN + "/ccad5a3ca-CoqSAZZY.json",
+    "Clawd-IceSkating.lottie.json": CDN + "/cbe9add05-CcLae765.json",
 }
 
 DESKTOP_WEB = "/usr/lib/claude-desktop/resources/ion-dist"
@@ -42,14 +48,14 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 
 # The web app answers unknown paths with its HTML shell and a 200, so the
 # content type is the only reliable "does this file exist" signal.
-EXPECTED = {".gif": "image/gif", ".png": "image/png", ".svg": "image/svg+xml"}
+EXPECTED = {".gif": "image/gif", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json"}
 
 
 def fetch(name, path, force):
     dest = os.path.join(OUT, name)
     if os.path.exists(dest) and not force:
         return "kept", os.path.getsize(dest)
-    req = urllib.request.Request(BASE + path, headers={"User-Agent": UA})
+    req = urllib.request.Request(urllib.parse.urljoin(BASE, path), headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=30) as r:
         ctype = r.headers.get("Content-Type", "").split(";")[0].strip()
         want = EXPECTED[os.path.splitext(name)[1]]

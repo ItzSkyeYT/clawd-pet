@@ -15,9 +15,14 @@ smaller 1189x800 exports are the same canvas scaled by 0.4324. This script:
 Output: sprites/clawd.json (committed; the app reads it at startup).
 Needs: Pillow, numpy, ffmpeg (for the webm).
 
-Usage:  python tools/trace_official.py [--preview DIR]
+The newer animations are Lottie files made of nothing but rectangles on that
+same half-grid: those are read exactly, no sampling needed.
+
+Usage:  python tools/trace_official.py [--lotties] [--preview DIR]
+        (--lotties: only those, into the sprites/clawd.json that's there)
 """
 
+import collections
 import json
 import os
 import subprocess
@@ -53,6 +58,16 @@ SOURCES = {
                    {"loop": [12, 14], "outro": [27, 35]}),
     "sparkler":   ("clawd_sparkle.gif", "holds up a sparkler", {}),
 }
+
+# The same for the Lottie files. Their colours are matched to the palette or, when
+# it has nothing that close, added at its end, so everyone else's keys stay put.
+LOTTIES = {
+    "snowman":    ("official/Clawd-Snowman.lottie.json", "builds a snowman: hat, carrot, buttons", {}),
+    "skate":      ("official/Clawd-IceSkating.lottie.json", "ice skates in a bobble hat, with a spin", {}),
+}
+LOTTIE_PHASE = 36        # canvas px: where their half-grid's columns start
+LOTTIE_HOME = (14, 21)   # the idle pose's top-left cell on it: he stands in the same spot in them all
+SAME_COLOUR = 12         # closer than this in RGB is the palette's colour
 
 CANVAS_W = 2750          # the design canvas all exports come from
 HALF = 50.0              # half-grid cell on that canvas
@@ -99,6 +114,94 @@ def knock_out_background(frames):
         a[..., 3] = np.where(bg, 0, 255)
         out.append(a)
     return out
+
+
+# ── Lottie files ────────────────────────────────────────────────────
+
+def held(value, t):
+    """A property's value on frame t: a plain one, or the last keyframe's by then."""
+    k = value["k"]
+    if not (isinstance(k, list) and k and isinstance(k[0], dict)):
+        return k[0] if isinstance(k, list) else k
+    past = [f["s"][0] for f in k if f["t"] <= t]
+    return past[-1] if past else k[0]["s"][0]
+
+
+def lottie_cells(lottie, t):
+    """Frame t as {(column, row): (r, g, b)}. Every shape is a set of rectangles
+    with one fill that's either there or not; the first shape is on top."""
+    cells = {}
+    for layer in reversed(lottie["layers"]):
+        for group in reversed(layer["shapes"]):
+            fill = next(i for i in group["it"] if i["ty"] == "fl")
+            shown = held(fill["o"], t)
+            if shown not in (0, 100):
+                raise ValueError(f"a half-transparent shape ({shown}%) on frame {t}")
+            if not shown:
+                continue
+            colour = tuple(round(v * 255) for v in fill["c"]["k"][:3])
+            for r in group["it"]:
+                if r["ty"] != "rc":
+                    continue
+                (cx, cy), (w, h) = r["p"]["k"], r["s"]["k"]
+                box = [(cx - w / 2 - LOTTIE_PHASE) / HALF, (cx + w / 2 - LOTTIE_PHASE) / HALF,
+                       (cy - h / 2) / HALF, (cy + h / 2) / HALF]
+                x0, x1, y0, y1 = (round(v) for v in box)
+                if any(abs(v - round(v)) > 1e-6 for v in box):
+                    raise ValueError(f"a rectangle off the grid on frame {t}: {r}")
+                for y in range(y0, y1):
+                    for x in range(x0, x1):
+                        cells[x, y] = colour
+    return cells
+
+
+def trace_lotties(out):
+    """Adds the LOTTIES to `out` (the sprites' data), and their new colours."""
+    palette = {k: tuple(int(v[i:i + 2], 16) for i in (1, 3, 5)) for k, v in out["palette"].items()}
+    for name, (rel, desc, segments) in LOTTIES.items():
+        path = os.path.join(ASSETS, rel)
+        if not os.path.exists(path):
+            print(f"skip {name}: {rel} missing (run tools/fetch_official.py)")
+            continue
+        with open(path) as f:
+            lottie = json.load(f)
+        frames = [lottie_cells(lottie, t) for t in range(int(lottie["op"]))]
+        count = collections.Counter(c for f in frames for c in f.values())
+        keys = {}
+        for c, _ in count.most_common():
+            near = min(palette, key=lambda k: sum((a - b) ** 2 for a, b in zip(palette[k], c)))
+            if sum((a - b) ** 2 for a, b in zip(palette[near], c)) < SAME_COLOUR ** 2:
+                keys[c] = near
+            elif max(c) < 20:                      # pure black: the same ink, as in the GIFs
+                keys[c] = min(palette, key=lambda k: sum(palette[k]))
+            else:
+                keys[c] = next(k for k in KEYS if k not in palette)
+                palette[keys[c]] = c
+                out["palette"][keys[c]] = "#%02x%02x%02x" % c
+        xs, ys = zip(*(cell for f in frames for cell in f))
+        x0, x1, y0, y1 = min(xs), max(xs) + 1, min(ys), max(ys) + 1
+        ms, merged = 1000 / lottie["fr"], []
+        for t, f in enumerate(frames):
+            rows = ["".join(keys[f[x, y]] if (x, y) in f else "." for x in range(x0, x1)) for y in range(y0, y1)]
+            hold = round((t + 1) * ms) - round(t * ms)
+            if merged and merged[-1]["rows"] == rows:
+                merged[-1]["ms"] += hold           # merge held frames
+            else:
+                merged.append({"ms": hold, "rows": rows})
+        home = [LOTTIE_HOME[0] - x0, LOTTIE_HOME[1] - y0]
+        out["animations"][name] = {"desc": desc, "size": [x1 - x0, y1 - y0], "home": home,
+                                   "frames": merged, **segments}
+        new = {k: out["palette"][k] for k in dict.fromkeys(keys.values())}
+        print(f"{name:10s} -> {len(merged):2d} unique frames, {x1 - x0}x{y1 - y0} cells, home {home}, exact; colours {new}")
+
+
+def write_out(out, preview, names=None):
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    with open(OUT, "w") as f:
+        json.dump(out, f, separators=(",", ":"))
+    print(f"wrote {OUT} ({os.path.getsize(OUT)/1024:.0f} KB)")
+    if preview:
+        write_previews(out, preview, names)
 
 
 # ── Grid detection ──────────────────────────────────────────────────
@@ -195,6 +298,12 @@ def main():
     if "--preview" in sys.argv:
         preview = sys.argv[sys.argv.index("--preview") + 1]
         os.makedirs(preview, exist_ok=True)
+    if "--lotties" in sys.argv:
+        with open(OUT) as f:
+            out = json.load(f)
+        trace_lotties(out)
+        write_out(out, preview, LOTTIES)
+        return 0
 
     traced = {}
     all_colors = []
@@ -296,14 +405,9 @@ def main():
               f"home {out['animations'][name]['home']}, "
               f"cells disagreeing with source: {fidelity[name]:.2%}")
 
+    trace_lotties(out)
     out["idle_size"] = [int(iw), int(ih)]
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w") as f:
-        json.dump(out, f, separators=(",", ":"))
-    print(f"wrote {OUT} ({os.path.getsize(OUT)/1024:.0f} KB)")
-
-    if preview:
-        write_previews(out, preview)
+    write_out(out, preview)
     bad = {k: v for k, v in fidelity.items() if v > 0.02}
     if bad:
         print("FIDELITY WARNING:", bad)
@@ -333,9 +437,11 @@ def measure_fidelity(t, G, palette):
     return wrong / max(total, 1)
 
 
-def write_previews(data, folder):
+def write_previews(data, folder, names=None):
     pal = {k: tuple(int(v[i:i + 2], 16) for i in (1, 3, 5)) for k, v in data["palette"].items()}
     for name, anim in data["animations"].items():
+        if names is not None and name not in names:
+            continue
         w, h = anim["size"]
         s = 4
         cols = min(8, len(anim["frames"]))
